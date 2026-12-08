@@ -33,17 +33,7 @@ keystore.properties
 
 # IntelliJ / Android Studio
 *.iml
-/.idea/caches
-/.idea/libraries
-/.idea/modules.xml
-/.idea/workspace.xml
-/.idea/navEditor.xml
-/.idea/assetWizardSettings.xml
-/.idea/deploymentTargetSelector.xml
-/.idea/compiler.xml
-/.idea/gradle.xml
-/.idea/misc.xml
-/.idea/runConfigurations/
+.idea/
 
 # Native / CMake
 .externalNativeBuild
