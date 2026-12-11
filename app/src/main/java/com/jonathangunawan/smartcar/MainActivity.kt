@@ -8,7 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.ui.Modifier
-import com.jonathangunawan.smartcar.ui.SmartCarScreen
+import com.jonathangunawan.smartcar.ui.SmartCarRoute
 import com.jonathangunawan.smartcar.ui.theme.BgCanvas
 import com.jonathangunawan.smartcar.ui.theme.SmartCarTheme
 
@@ -22,7 +22,7 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     containerColor = BgCanvas
                 ) { innerPadding ->
-                    SmartCarScreen(
+                    SmartCarRoute(
                         modifier = Modifier.padding(innerPadding)
                     )
                 }

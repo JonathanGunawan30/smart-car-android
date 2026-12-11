@@ -14,6 +14,7 @@ val HairlineBorder = Color(0xFF2E2E34)
 val AccentPrimary = Color(0xFF3B82F6)
 val StopRed = Color(0xFFDC2626)
 val StatusConnected = Color(0xFF22C55E)
+val StatusWarning = Color(0xFFF59E0B)
 
 // Typography Hierarchy
 val TextPrimary = Color(0xFFF4F4F5)
