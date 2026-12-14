@@ -33,6 +33,8 @@ class DataStoreSettingsRepository(
         val ROUTER_URL = stringPreferencesKey("router_url")
         val ROUTER_MODEL = stringPreferencesKey("router_model")
         val ROUTER_API_KEY = stringPreferencesKey("router_api_key")
+        val INVERT_STEERING = booleanPreferencesKey("invert_steering")
+        val SWAP_CONTROL_SIDES = booleanPreferencesKey("swap_control_sides")
         val ADVANCED_CAL_ENABLED = booleanPreferencesKey("advanced_cal_enabled")
         val MS_PER_METER = intPreferencesKey("ms_per_meter")
         val MS_PER_CM = intPreferencesKey("ms_per_cm")
@@ -54,6 +56,8 @@ class DataStoreSettingsRepository(
             routerUrl = prefs[Keys.ROUTER_URL] ?: defaultSettings.routerUrl,
             routerModel = prefs[Keys.ROUTER_MODEL] ?: defaultSettings.routerModel,
             routerApiKey = prefs[Keys.ROUTER_API_KEY] ?: defaultSettings.routerApiKey,
+            invertSteering = prefs[Keys.INVERT_STEERING] ?: defaultSettings.invertSteering,
+            swapControlSides = prefs[Keys.SWAP_CONTROL_SIDES] ?: defaultSettings.swapControlSides,
             advancedCalibrationEnabled = prefs[Keys.ADVANCED_CAL_ENABLED]
                 ?: defaultSettings.advancedCalibrationEnabled,
             msPerMeter = prefs[Keys.MS_PER_METER] ?: defaultSettings.msPerMeter,
@@ -77,6 +81,8 @@ class DataStoreSettingsRepository(
             prefs[Keys.ROUTER_URL] = clean.routerUrl
             prefs[Keys.ROUTER_MODEL] = clean.routerModel
             prefs[Keys.ROUTER_API_KEY] = clean.routerApiKey
+            prefs[Keys.INVERT_STEERING] = clean.invertSteering
+            prefs[Keys.SWAP_CONTROL_SIDES] = clean.swapControlSides
             prefs[Keys.ADVANCED_CAL_ENABLED] = clean.advancedCalibrationEnabled
             prefs[Keys.MS_PER_METER] = clean.msPerMeter
             prefs[Keys.MS_PER_CM] = clean.msPerCm

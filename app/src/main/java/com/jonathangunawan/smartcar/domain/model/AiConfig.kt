@@ -1,5 +1,7 @@
 package com.jonathangunawan.smartcar.domain.model
 
+import androidx.compose.runtime.Immutable
+
 enum class AiEngineMode(val label: String) {
     AUTO("Auto"),
     LLM("LLM"),
@@ -70,6 +72,7 @@ enum class LlmProviderPreset(
     }
 }
 
+@Immutable
 data class AppSettings(
     val wemosUrl: String = "http://192.168.4.1",
     val botName: String = "smart car",
@@ -79,6 +82,8 @@ data class AppSettings(
     val routerUrl: String = LlmProviderPreset.NINE_ROUTER.defaultBaseUrl,
     val routerModel: String = LlmProviderPreset.NINE_ROUTER.defaultModelHint,
     val routerApiKey: String = "",
+    val invertSteering: Boolean = false,
+    val swapControlSides: Boolean = false,
     val advancedCalibrationEnabled: Boolean = false,
     val msPerMeter: Int = DEFAULT_MS_PER_METER,
     val msPerCm: Int = DEFAULT_MS_PER_CM,

@@ -1,5 +1,7 @@
 package com.jonathangunawan.smartcar.domain.model
 
+import androidx.compose.runtime.Immutable
+
 enum class SignalQuality(val label: String, val bars: Int) {
     NONE("Terputus", 0),
     WEAK("Lemah", 1),
@@ -8,11 +10,19 @@ enum class SignalQuality(val label: String, val bars: Int) {
     EXCELLENT("Sangat Baik", 4);
 
     companion object {
-        fun fromRssiDbm(rssiDbm: Int): SignalQuality = when {
-            rssiDbm >= -55 -> EXCELLENT
-            rssiDbm >= -67 -> GOOD
-            rssiDbm >= -78 -> FAIR
-            else -> WEAK
+        fun fromRssiDbm(
+            rssiDbm: Int,
+            previous: SignalQuality = NONE
+        ): SignalQuality {
+            val goodToFairFloor = if (previous == GOOD) -70 else -67
+            val fairToWeakFloor = if (previous == FAIR) -81 else -78
+            val excellentFloor = if (previous == EXCELLENT) -58 else -55
+            return when {
+                rssiDbm >= excellentFloor -> EXCELLENT
+                rssiDbm >= goodToFairFloor -> GOOD
+                rssiDbm >= fairToWeakFloor -> FAIR
+                else -> WEAK
+            }
         }
 
         fun fromLatencyMs(latencyMs: Long): SignalQuality = when {
@@ -30,6 +40,7 @@ enum class WemosTransportMode(val shortLabel: String) {
     HTTP("HTTP")
 }
 
+@Immutable
 data class SignalStatus(
     val quality: SignalQuality = SignalQuality.NONE,
     val androidRssiDbm: Int? = null,
@@ -40,8 +51,9 @@ data class SignalStatus(
 ) {
     val primaryDbm: Int?
         get() = when {
-            wemosRssiDbm != null && wemosRssiDbm < 0 -> wemosRssiDbm
-            androidRssiDbm != null && androidRssiDbm < 0 -> androidRssiDbm
+            wemosRssiDbm != null && androidRssiDbm != null -> minOf(wemosRssiDbm, androidRssiDbm)
+            wemosRssiDbm != null -> wemosRssiDbm
+            androidRssiDbm != null -> androidRssiDbm
             else -> null
         }
 
@@ -54,18 +66,20 @@ data class SignalStatus(
             wemosRssiDbm: Int?,
             latencyMs: Long?,
             wifiMode: String,
-            transportLabel: String
+            transportLabel: String,
+            previousQuality: SignalQuality = SignalQuality.NONE
         ): SignalStatus {
-            val validWemosRssi = wemosRssiDbm?.takeIf { it < 0 }
-            val validAndroidRssi = androidRssiDbm?.takeIf { it < 0 }
+            val validWemosRssi = wemosRssiDbm?.takeIf { it in -120..-1 }
+            val validAndroidRssi = androidRssiDbm?.takeIf { it in -120..-1 }
+            val effectiveDbm = when {
+                validWemosRssi != null && validAndroidRssi != null -> minOf(validWemosRssi, validAndroidRssi)
+                validWemosRssi != null -> validWemosRssi
+                validAndroidRssi != null -> validAndroidRssi
+                else -> null
+            }
             val quality = when {
                 !isConnected -> SignalQuality.NONE
-                validWemosRssi != null && validAndroidRssi != null -> {
-                    val bottleneck = minOf(validWemosRssi, validAndroidRssi)
-                    SignalQuality.fromRssiDbm(bottleneck)
-                }
-                validWemosRssi != null -> SignalQuality.fromRssiDbm(validWemosRssi)
-                validAndroidRssi != null -> SignalQuality.fromRssiDbm(validAndroidRssi)
+                effectiveDbm != null -> SignalQuality.fromRssiDbm(effectiveDbm, previousQuality)
                 latencyMs != null -> SignalQuality.fromLatencyMs(latencyMs)
                 else -> SignalQuality.FAIR
             }
@@ -81,6 +95,7 @@ data class SignalStatus(
     }
 }
 
+@Immutable
 data class TelemetryState(
     val isConnected: Boolean = false,
     val distanceCm: Int = 0,

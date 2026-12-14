@@ -1,5 +1,7 @@
 package com.jonathangunawan.smartcar.domain.model
 
+import androidx.compose.runtime.Immutable
+
 enum class RobotMode(val id: Int, val label: String) {
     MANUAL(0, "Manual"),
     AVOID(1, "Avoid"),
@@ -17,6 +19,7 @@ enum class MoveDirection(val apiCmd: String, val displayLabel: String) {
     RIGHT("right", "Belok kanan")
 }
 
+@Immutable
 sealed interface RobotAction {
     data class Move(
         val direction: MoveDirection,
@@ -40,6 +43,7 @@ sealed interface RobotAction {
     ) : RobotAction
 }
 
+@Immutable
 data class ActionStep(
     val action: RobotAction,
     val spokenCue: String
