@@ -164,4 +164,13 @@ class CommandInterpreterTest {
         )
         assertEquals(SignalQuality.EXCELLENT, apStatus.quality)
     }
+
+    @Test
+    fun signalQuality_appliesHysteresisAroundBoundaries() {
+        assertEquals(SignalQuality.GOOD, SignalQuality.fromRssiDbm(-68, previous = SignalQuality.GOOD))
+        assertEquals(SignalQuality.FAIR, SignalQuality.fromRssiDbm(-68, previous = SignalQuality.FAIR))
+        assertEquals(SignalQuality.FAIR, SignalQuality.fromRssiDbm(-80, previous = SignalQuality.FAIR))
+        assertEquals(SignalQuality.WEAK, SignalQuality.fromRssiDbm(-82, previous = SignalQuality.FAIR))
+        assertEquals(SignalQuality.FAIR, SignalQuality.fromRssiDbm(-78, previous = SignalQuality.WEAK))
+    }
 }

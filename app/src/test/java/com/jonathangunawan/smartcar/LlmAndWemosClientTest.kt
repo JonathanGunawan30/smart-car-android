@@ -249,4 +249,48 @@ class LlmAndWemosClientTest {
         wsClient.disconnect()
         assertTrue(serverClosedLatch.await(2, TimeUnit.SECONDS))
     }
+
+    @Test
+    fun smartCarRepository_invertsLeftAndRightWhenConfigured() = runTest {
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"status":"ok"}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"status":"ok"}"""))
+
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val repo = SmartCarRepository(WemosApiClient())
+
+        assertTrue(repo.sendManualMoveHold(baseUrl, MoveDirection.LEFT, invertSteering = true).isSuccess)
+        assertTrue(repo.sendManualMoveHold(baseUrl, MoveDirection.RIGHT, invertSteering = true).isSuccess)
+
+        assertEquals("/api/control?cmd=right&hold=1", server.takeRequest().path)
+        assertEquals("/api/control?cmd=left&hold=1", server.takeRequest().path)
+    }
+
+    @Test
+    fun smartCarRepository_sendsHeartbeatDuringLongMoveAndAbortsOnFailure() = runTest {
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"status":"ok"}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"status":"ok"}"""))
+        server.enqueue(MockResponse().setResponseCode(500).setBody("""{"status":"error"}"""))
+        server.enqueue(MockResponse().setResponseCode(500).setBody("""{"status":"error"}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"status":"ok","lamp":true}"""))
+
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val repo = SmartCarRepository(WemosApiClient())
+        val steps = listOf(
+            ActionStep(RobotAction.Move(MoveDirection.FORWARD, 2400), "Maju"),
+            ActionStep(RobotAction.SetLight(true), "Nyalakan lampu")
+        )
+
+        val observed = mutableListOf<Int>()
+        val result = repo.executeActionQueue(baseUrl, steps) { idx, _, _, _ ->
+            observed.add(idx)
+        }
+
+        assertTrue(result.isFailure)
+        assertEquals(listOf(0), observed)
+        assertEquals(4, server.requestCount)
+        assertEquals("/api/control?cmd=forward&dur=2400", server.takeRequest().path)
+        assertEquals("/api/ping", server.takeRequest().path)
+        assertEquals("/api/ping", server.takeRequest().path)
+        assertEquals("/api/ping", server.takeRequest().path)
+    }
 }
