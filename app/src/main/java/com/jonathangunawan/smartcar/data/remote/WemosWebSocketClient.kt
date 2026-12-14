@@ -19,9 +19,9 @@ import java.util.concurrent.TimeUnit
 
 class WemosWebSocketClient(
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(1500, TimeUnit.MILLISECONDS)
+        .connectTimeout(3000, TimeUnit.MILLISECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
-        .pingInterval(2, TimeUnit.SECONDS)
+        .pingInterval(10, TimeUnit.SECONDS)
         .build(),
     private val wsPort: Int = 81
 ) {
@@ -47,10 +47,14 @@ class WemosWebSocketClient(
         val now = System.currentTimeMillis()
 
         synchronized(lock) {
-            if (activeWsUrl == targetWsUrl && (_isConnected.value || isConnecting)) {
+            // Jangan putus koneksi WS yang sedang sehat/connecting kecuali dipaksa (ganti URL di settings)
+            if (!forceRetry && (_isConnected.value || isConnecting)) {
                 return
             }
-            if (!forceRetry && activeWsUrl == targetWsUrl && now - lastConnectAttemptMs < 3500L) {
+            if (!forceRetry && activeWsUrl == targetWsUrl && now - lastConnectAttemptMs < 2500L) {
+                return
+            }
+            if (!forceRetry && now - lastConnectAttemptMs < 1500L) {
                 return
             }
             lastConnectAttemptMs = now
@@ -102,9 +106,9 @@ class WemosWebSocketClient(
         }
     }
 
-    fun sendPing() {
+    fun sendPing(): Boolean {
         lastPingSentNanos = System.nanoTime()
-        sendJson("""{"cmd":"ping"}""")
+        return sendJson("""{"cmd":"ping"}""")
     }
 
     fun sendMove(

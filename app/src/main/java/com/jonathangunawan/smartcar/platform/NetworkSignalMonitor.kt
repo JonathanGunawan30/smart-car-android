@@ -6,6 +6,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.wifi.WifiInfo
+import android.net.wifi.WifiManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,8 +21,11 @@ data class NetworkSnapshot(
 )
 
 class NetworkSignalMonitor(context: Context) {
+    private val appContext = context.applicationContext
     private val connectivityManager =
-        context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    private val wifiManager =
+        appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
 
     private val _snapshot = MutableStateFlow(readCurrentSnapshot())
     val snapshot: StateFlow<NetworkSnapshot> = _snapshot.asStateFlow()
@@ -63,7 +67,10 @@ class NetworkSignalMonitor(context: Context) {
     }
 
     fun refresh() {
-        _snapshot.value = readCurrentSnapshot()
+        val next = readCurrentSnapshot()
+        if (next != _snapshot.value) {
+            _snapshot.value = next
+        }
     }
 
     private fun readCurrentSnapshot(): NetworkSnapshot {
@@ -96,13 +103,13 @@ class NetworkSignalMonitor(context: Context) {
         val isWifi = wifiCaps != null
         val wifiHasInternet = wifiCaps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true &&
             wifiCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-        val rssiDbm = wifiCaps?.let { extractWifiRssi(it) }
+        val rssiDbm = if (isWifi) extractWifiRssi(wifiCaps) else null
 
         val transportLabel = when {
             isWifi && wifiHasInternet -> "Wi-Fi"
             isWifi && anyCellularInternet -> "Wi-Fi AP + Seluler"
             isWifi -> "Wi-Fi (Lokal)"
-            anyCellularInternet -> "Seluler"
+            anyCellularInternet -> "Hotspot / Seluler"
             anyInternet -> "Online"
             else -> "Offline"
         }
@@ -117,16 +124,20 @@ class NetworkSignalMonitor(context: Context) {
         )
     }
 
-    private fun extractWifiRssi(caps: NetworkCapabilities): Int? {
-        val strength = caps.signalStrength
-        if (strength != NetworkCapabilities.SIGNAL_STRENGTH_UNSPECIFIED && strength in -120..-1) {
-            return strength
+    @Suppress("DEPRECATION")
+    private fun extractWifiRssi(caps: NetworkCapabilities?): Int? {
+        if (caps != null) {
+            val strength = caps.signalStrength
+            if (strength != NetworkCapabilities.SIGNAL_STRENGTH_UNSPECIFIED && strength in -120..-1) {
+                return strength
+            }
+            val infoRssi = (caps.transportInfo as? WifiInfo)?.rssi
+            if (infoRssi != null && infoRssi in -120..-1) {
+                return infoRssi
+            }
         }
-        val wifiInfo = caps.transportInfo as? WifiInfo
-        val infoRssi = wifiInfo?.rssi
-        if (infoRssi != null && infoRssi in -120..-1) {
-            return infoRssi
-        }
-        return null
+        // Fallback ke WifiManager.connectionInfo ketika NetworkCapabilities mengembalikan SIGNAL_STRENGTH_UNSPECIFIED
+        val fallbackRssi = runCatching { wifiManager?.connectionInfo?.rssi }.getOrNull()
+        return fallbackRssi?.takeIf { it in -120..-1 }
     }
 }

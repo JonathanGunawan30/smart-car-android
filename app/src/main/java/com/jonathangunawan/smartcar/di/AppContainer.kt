@@ -37,18 +37,18 @@ class AppContainer(context: Context) {
 
     private val wemosOkHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(1200, TimeUnit.MILLISECONDS)
-            .readTimeout(1200, TimeUnit.MILLISECONDS)
-            .writeTimeout(1200, TimeUnit.MILLISECONDS)
+            .connectTimeout(2500, TimeUnit.MILLISECONDS)
+            .readTimeout(2500, TimeUnit.MILLISECONDS)
+            .writeTimeout(2500, TimeUnit.MILLISECONDS)
             .socketFactory(wifiSocketFactory)
             .build()
     }
 
     private val wemosWsOkHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(1500, TimeUnit.MILLISECONDS)
+            .connectTimeout(3000, TimeUnit.MILLISECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS)
-            .pingInterval(2, TimeUnit.SECONDS)
+            .pingInterval(10, TimeUnit.SECONDS)
             .socketFactory(wifiSocketFactory)
             .build()
     }

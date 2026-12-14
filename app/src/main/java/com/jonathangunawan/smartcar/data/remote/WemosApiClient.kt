@@ -26,11 +26,17 @@ data class WemosTelemetryDto(
 
 class WemosApiClient(
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(1200, TimeUnit.MILLISECONDS)
-        .readTimeout(1200, TimeUnit.MILLISECONDS)
-        .writeTimeout(1200, TimeUnit.MILLISECONDS)
+        .connectTimeout(2500, TimeUnit.MILLISECONDS)
+        .readTimeout(2500, TimeUnit.MILLISECONDS)
+        .writeTimeout(2500, TimeUnit.MILLISECONDS)
         .build()
 ) {
+    suspend fun sendPing(baseUrl: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val url = buildUrl(baseUrl, "/api/ping")
+            ?: return@withContext Result.failure(IllegalArgumentException("Alamat Wemos tidak valid"))
+        executeGet(url).map { }
+    }
+
     suspend fun fetchTelemetry(baseUrl: String): Result<WemosTelemetryDto> = withContext(Dispatchers.IO) {
         val url = buildUrl(baseUrl, "/api/telemetry")
             ?: return@withContext Result.failure(IllegalArgumentException("Alamat Wemos tidak valid"))

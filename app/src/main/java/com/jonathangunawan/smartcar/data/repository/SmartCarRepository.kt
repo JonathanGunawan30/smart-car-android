@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.io.IOException
 
 class SmartCarRepository(
     private val wemosApi: WemosApiClient,
@@ -30,8 +31,15 @@ class SmartCarRepository(
         wemosWs?.connectIfNeeded(wemosUrl, forceRetry)
     }
 
-    fun pingWebSocket() {
-        wemosWs?.sendPing()
+    fun pingWebSocket(): Boolean {
+        return wemosWs?.sendPing() ?: false
+    }
+
+    suspend fun sendHeartbeat(wemosUrl: String): Result<Unit> {
+        if (wemosWs?.sendPing() == true) {
+            return Result.success(Unit)
+        }
+        return wemosApi.sendPing(wemosUrl)
     }
 
     fun disconnectWebSocket() {
@@ -45,15 +53,17 @@ class SmartCarRepository(
     suspend fun sendManualMoveHold(
         wemosUrl: String,
         direction: MoveDirection,
+        invertSteering: Boolean = false,
         skipIfConditionFalse: (() -> Boolean)? = null
     ): Result<Unit> = controlMutex.withLock {
         if (skipIfConditionFalse != null && !skipIfConditionFalse()) {
             return@withLock Result.success(Unit)
         }
-        if (wemosWs?.sendMove(direction, durationMs = null, holdWatchdog = true) == true) {
+        val effectiveDir = resolveDirection(direction, invertSteering)
+        if (wemosWs?.sendMove(effectiveDir, durationMs = null, holdWatchdog = true) == true) {
             return@withLock Result.success(Unit)
         }
-        wemosApi.sendMove(wemosUrl, direction, durationMs = null, holdWatchdog = true)
+        wemosApi.sendMove(wemosUrl, effectiveDir, durationMs = null, holdWatchdog = true)
     }
 
     suspend fun emergencyStop(wemosUrl: String): Result<Unit> = controlMutex.withLock {
@@ -90,6 +100,7 @@ class SmartCarRepository(
     suspend fun executeActionQueue(
         wemosUrl: String,
         steps: List<ActionStep>,
+        invertSteering: Boolean = false,
         onStepExecuting: suspend (index: Int, total: Int, step: ActionStep, isLast: Boolean) -> Unit = { _, _, _, _ -> }
     ): Result<Unit> {
         for (i in steps.indices) {
@@ -99,10 +110,11 @@ class SmartCarRepository(
 
             val result = when (action) {
                 is RobotAction.Move -> controlMutex.withLock {
-                    if (wemosWs?.sendMove(action.direction, action.durationMs, holdWatchdog = false) == true) {
+                    val effectiveDir = resolveDirection(action.direction, invertSteering)
+                    if (wemosWs?.sendMove(effectiveDir, action.durationMs, holdWatchdog = false) == true) {
                         Result.success(Unit)
                     } else {
-                        wemosApi.sendMove(wemosUrl, action.direction, action.durationMs, holdWatchdog = false)
+                        wemosApi.sendMove(wemosUrl, effectiveDir, action.durationMs, holdWatchdog = false)
                     }
                 }
                 is RobotAction.Stop -> controlMutex.withLock {
@@ -133,10 +145,53 @@ class SmartCarRepository(
             if (durMs != null && durMs > 0) {
                 val remaining = (durMs.toLong() + 80L) - elapsedMs
                 if (remaining > 0L) {
-                    delay(remaining)
+                    val requireHeartbeat = action is RobotAction.Move && durMs > 1000
+                    if (requireHeartbeat) {
+                        val heartbeatResult = waitWithHeartbeat(wemosUrl, remaining)
+                        if (heartbeatResult.isFailure) {
+                            return heartbeatResult
+                        }
+                    } else {
+                        delay(remaining)
+                    }
                 }
             }
         }
         return Result.success(Unit)
+    }
+
+    private suspend fun waitWithHeartbeat(wemosUrl: String, totalWaitMs: Long): Result<Unit> {
+        var remaining = totalWaitMs
+        var consecutiveFailures = 0
+        while (remaining > 0L) {
+            val chunk = minOf(remaining, HEARTBEAT_INTERVAL_MS)
+            delay(chunk)
+            remaining -= chunk
+            if (remaining <= 0L) break
+
+            if (sendHeartbeat(wemosUrl).isSuccess) {
+                consecutiveFailures = 0
+            } else {
+                consecutiveFailures++
+                if (consecutiveFailures >= MAX_HEARTBEAT_FAILURES) {
+                    return Result.failure(IOException("Koneksi terputus saat perintah berjalan"))
+                }
+            }
+        }
+        return Result.success(Unit)
+    }
+
+    companion object {
+        private const val HEARTBEAT_INTERVAL_MS = 750L
+        private const val MAX_HEARTBEAT_FAILURES = 2
+    }
+
+    private fun resolveDirection(dir: MoveDirection, invertSteering: Boolean): MoveDirection {
+        if (!invertSteering) return dir
+        return when (dir) {
+            MoveDirection.LEFT -> MoveDirection.RIGHT
+            MoveDirection.RIGHT -> MoveDirection.LEFT
+            else -> dir
+        }
     }
 }

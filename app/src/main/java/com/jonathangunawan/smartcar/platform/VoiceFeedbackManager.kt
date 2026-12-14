@@ -26,7 +26,7 @@ class VoiceFeedbackManager(context: Context) {
                 if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
                     tts?.language = Locale.getDefault()
                 }
-                tts?.setSpeechRate(1.0f)
+                tts?.setSpeechRate(1.05f)
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {}
 
@@ -48,23 +48,30 @@ class VoiceFeedbackManager(context: Context) {
         }
     }
 
-    fun speak(text: String, enabled: Boolean = true) {
+    fun speak(
+        text: String,
+        enabled: Boolean = true,
+        flushQueue: Boolean = true
+    ) {
         if (!enabled || !ready || text.isBlank()) return
         val id = "smartcar_tts_${utteranceCounter.incrementAndGet()}"
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, id)
+        val queueMode = if (flushQueue) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+        tts?.speak(text, queueMode, null, id)
     }
 
     suspend fun speakAndAwait(
         text: String,
         enabled: Boolean = true,
-        maxWaitMs: Long = 2000L
+        flushQueue: Boolean = true,
+        maxWaitMs: Long = 3200L
     ) {
         if (!enabled || !ready || text.isBlank()) return
         val id = "smartcar_tts_${utteranceCounter.incrementAndGet()}"
+        val queueMode = if (flushQueue) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
         val deferred = CompletableDeferred<Unit>()
         pendingUtterances[id] = deferred
         try {
-            val status = tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, id)
+            val status = tts?.speak(text, queueMode, null, id)
             if (status == TextToSpeech.SUCCESS) {
                 withTimeoutOrNull(maxWaitMs) {
                     deferred.await()
