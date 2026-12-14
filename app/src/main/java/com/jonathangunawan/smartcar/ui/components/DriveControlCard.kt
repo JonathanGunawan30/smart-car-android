@@ -1,36 +1,48 @@
 package com.jonathangunawan.smartcar.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -39,30 +51,59 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jonathangunawan.smartcar.domain.model.MoveDirection
+import com.jonathangunawan.smartcar.ui.theme.AccentOnPrimary
 import com.jonathangunawan.smartcar.ui.theme.AccentPrimary
+import com.jonathangunawan.smartcar.ui.theme.AccentSubtle
+import com.jonathangunawan.smartcar.ui.theme.BgRecessed
 import com.jonathangunawan.smartcar.ui.theme.HairlineBorder
+import com.jonathangunawan.smartcar.ui.theme.StatusWarning
 import com.jonathangunawan.smartcar.ui.theme.StopRed
+import com.jonathangunawan.smartcar.ui.theme.StopRedPressed
 import com.jonathangunawan.smartcar.ui.theme.SurfaceCard
 import com.jonathangunawan.smartcar.ui.theme.SurfaceElevated
+import com.jonathangunawan.smartcar.ui.theme.TelemetryLabelStyle
+import com.jonathangunawan.smartcar.ui.theme.TelemetryValueStyle
+import com.jonathangunawan.smartcar.ui.theme.TextMuted
 import com.jonathangunawan.smartcar.ui.theme.TextPrimary
 import com.jonathangunawan.smartcar.ui.theme.TextSecondary
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
+private data class CachedSector(
+    val direction: MoveDirection,
+    val sectorPath: Path,
+    val chevronPath: Path,
+    val pivot: Offset,
+    val chevronRotation: Float
+)
+
+/**
+ * Control Deck terisolasi untuk performa 60/120fps tanpa recomposition seluruh layar.
+ */
 @Composable
-fun DriveControlCard(
+fun DriveControlDeck(
     speed: Float,
+    slowPwm: Int,
+    mediumPwm: Int,
+    fastPwm: Int,
+    swapControlSides: Boolean,
+    isConnected: Boolean = true,
+    isWeakSignal: Boolean = false,
     onSpeedChange: (Float) -> Unit,
     onSpeedChangeFinished: () -> Unit,
-    lampOn: Boolean,
-    onLampToggle: (Boolean) -> Unit,
+    onSelectSpeedPreset: (Int) -> Unit,
     activeDriveLabel: String,
     onHoldStart: (MoveDirection) -> Unit,
     onHoldStop: () -> Unit,
     onEmergencyStop: () -> Unit,
     compact: Boolean = false
 ) {
-    val dpadButtonSize = if (compact) 62.dp else 72.dp
-    val dpadSpacing = if (compact) 8.dp else 10.dp
+    val padSize = if (compact) 196.dp else 222.dp
+    val isMoving = activeDriveLabel != "Idle" && activeDriveLabel != "Stopped"
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -71,8 +112,8 @@ fun DriveControlCard(
         border = BorderStroke(1.dp, HairlineBorder)
     ) {
         Column(
-            modifier = Modifier.padding(if (compact) 14.dp else 16.dp),
-            verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 16.dp)
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = if (compact) 10.dp else 12.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -80,115 +121,81 @@ fun DriveControlCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Kontrol Manual",
-                    color = TextPrimary,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    text = activeDriveLabel,
+                    text = "PILOT CONTROL",
+                    style = TelemetryLabelStyle,
                     color = TextSecondary,
-                    fontSize = 12.sp
+                    fontSize = 10.sp
                 )
+                Surface(
+                    color = if (isMoving) AccentSubtle else BgRecessed,
+                    shape = RoundedCornerShape(6.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isMoving) AccentPrimary.copy(alpha = 0.55f) else HairlineBorder
+                    )
+                ) {
+                    Text(
+                        text = activeDriveLabel.uppercase(),
+                        style = TelemetryLabelStyle,
+                        color = if (isMoving) AccentPrimary else TextMuted,
+                        fontSize = 10.sp,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
             }
 
-            Column(
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(dpadSpacing)
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                DPadButton(
-                    arrowAngle = 0f,
-                    buttonSize = dpadButtonSize,
-                    onHoldStart = { onHoldStart(MoveDirection.FORWARD) },
-                    onHoldStop = onHoldStop
-                )
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(dpadSpacing),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    DPadButton(
-                        arrowAngle = -90f,
-                        buttonSize = dpadButtonSize,
-                        onHoldStart = { onHoldStart(MoveDirection.LEFT) },
-                        onHoldStop = onHoldStop
+                if (swapControlSides) {
+                    ThrottleControlRail(
+                        speed = speed,
+                        slowPwm = slowPwm,
+                        mediumPwm = mediumPwm,
+                        fastPwm = fastPwm,
+                        padSize = padSize,
+                        onSpeedChange = onSpeedChange,
+                        onSpeedChangeFinished = onSpeedChangeFinished,
+                        onSelectSpeedPreset = onSelectSpeedPreset
                     )
-
-                    StopButton(
-                        buttonSize = dpadButtonSize,
-                        onClick = onEmergencyStop
-                    )
-
-                    DPadButton(
-                        arrowAngle = 90f,
-                        buttonSize = dpadButtonSize,
-                        onHoldStart = { onHoldStart(MoveDirection.RIGHT) },
-                        onHoldStop = onHoldStop
-                    )
-                }
-
-                DPadButton(
-                    arrowAngle = 180f,
-                    buttonSize = dpadButtonSize,
-                    onHoldStart = { onHoldStart(MoveDirection.BACKWARD) },
-                    onHoldStop = onHoldStop
-                )
-            }
-
-            HorizontalDivider(thickness = 1.dp, color = HairlineBorder)
-
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Kecepatan",
-                        color = TextSecondary,
-                        fontSize = 13.sp
-                    )
-                    Text(
-                        text = "${speed.roundToInt()} / 255",
-                        color = TextPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-
-                Slider(
-                    value = speed.coerceIn(100f, 255f),
-                    onValueChange = onSpeedChange,
-                    onValueChangeFinished = onSpeedChangeFinished,
-                    valueRange = 100f..255f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = AccentPrimary,
-                        activeTrackColor = AccentPrimary,
-                        inactiveTrackColor = SurfaceElevated
-                    )
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Lampu Depan",
-                        color = TextSecondary,
-                        fontSize = 13.sp
-                    )
-                    Switch(
-                        checked = lampOn,
-                        onCheckedChange = onLampToggle,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = TextPrimary,
-                            checkedTrackColor = AccentPrimary,
-                            uncheckedThumbColor = TextSecondary,
-                            uncheckedTrackColor = SurfaceElevated,
-                            uncheckedBorderColor = HairlineBorder
+                    Box(
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        RadialDPadPad(
+                            padSize = padSize,
+                            isConnected = isConnected,
+                            isWeakSignal = isWeakSignal,
+                            onHoldStart = onHoldStart,
+                            onHoldStop = onHoldStop,
+                            onEmergencyStop = onEmergencyStop
                         )
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        RadialDPadPad(
+                            padSize = padSize,
+                            isConnected = isConnected,
+                            isWeakSignal = isWeakSignal,
+                            onHoldStart = onHoldStart,
+                            onHoldStop = onHoldStop,
+                            onEmergencyStop = onEmergencyStop
+                        )
+                    }
+                    ThrottleControlRail(
+                        speed = speed,
+                        slowPwm = slowPwm,
+                        mediumPwm = mediumPwm,
+                        fastPwm = fastPwm,
+                        padSize = padSize,
+                        onSpeedChange = onSpeedChange,
+                        onSpeedChangeFinished = onSpeedChangeFinished,
+                        onSelectSpeedPreset = onSelectSpeedPreset
                     )
                 }
             }
@@ -197,88 +204,433 @@ fun DriveControlCard(
 }
 
 @Composable
-private fun DPadButton(
-    arrowAngle: Float,
-    buttonSize: Dp = 72.dp,
-    onHoldStart: () -> Unit,
-    onHoldStop: () -> Unit
+private fun ThrottleControlRail(
+    speed: Float,
+    slowPwm: Int,
+    mediumPwm: Int,
+    fastPwm: Int,
+    padSize: Dp,
+    onSpeedChange: (Float) -> Unit,
+    onSpeedChangeFinished: () -> Unit,
+    onSelectSpeedPreset: (Int) -> Unit
+) {
+    var localSpeed by remember { mutableFloatStateOf(speed) }
+    var isDragging by remember { mutableStateOf(false) }
+
+    LaunchedEffect(speed) {
+        if (!isDragging) {
+            localSpeed = speed
+        }
+    }
+
+    val currentPwm = localSpeed.roundToInt().coerceIn(100, 255)
+
+    Column(
+        modifier = Modifier
+            .width(86.dp)
+            .height(padSize),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                SpeedGaugeIcon(color = AccentPrimary, size = 11.dp)
+                Text(
+                    text = "PWM",
+                    style = TelemetryLabelStyle,
+                    color = TextMuted,
+                    fontSize = 9.sp
+                )
+            }
+            Text(
+                text = "$currentPwm",
+                style = TelemetryValueStyle,
+                color = TextPrimary,
+                fontSize = 15.sp
+            )
+        }
+
+        VerticalThrottleFader(
+            localSpeed = localSpeed,
+            onLocalDragStart = { isDragging = true },
+            onLocalSpeedUpdate = { next -> localSpeed = next },
+            onThrottledViewModelSync = onSpeedChange,
+            onDragFinish = { finalVal ->
+                isDragging = false
+                localSpeed = finalVal
+                onSpeedChange(finalVal)
+                onSpeedChangeFinished()
+            },
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(vertical = 6.dp)
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            ThrottleChip(
+                label = "LO",
+                active = currentPwm == slowPwm,
+                onClick = {
+                    localSpeed = slowPwm.toFloat()
+                    onSelectSpeedPreset(slowPwm)
+                },
+                modifier = Modifier.weight(1f)
+            )
+            ThrottleChip(
+                label = "MD",
+                active = currentPwm == mediumPwm,
+                onClick = {
+                    localSpeed = mediumPwm.toFloat()
+                    onSelectSpeedPreset(mediumPwm)
+                },
+                modifier = Modifier.weight(1f)
+            )
+            ThrottleChip(
+                label = "MX",
+                active = currentPwm == fastPwm,
+                onClick = {
+                    localSpeed = fastPwm.toFloat()
+                    onSelectSpeedPreset(fastPwm)
+                },
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ThrottleChip(
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        color = if (active) AccentPrimary else BgRecessed,
+        shape = RoundedCornerShape(6.dp),
+        border = BorderStroke(1.dp, if (active) AccentPrimary else HairlineBorder),
+        modifier = modifier
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(vertical = 4.dp)
+        ) {
+            Text(
+                text = label,
+                style = TelemetryLabelStyle,
+                color = if (active) AccentOnPrimary else TextMuted,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
+private fun RadialDPadPad(
+    padSize: Dp,
+    isConnected: Boolean,
+    isWeakSignal: Boolean,
+    onHoldStart: (MoveDirection) -> Unit,
+    onHoldStop: () -> Unit,
+    onEmergencyStop: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
-    var isPressed by remember { mutableStateOf(false) }
+    var pressedDirection by remember { mutableStateOf<MoveDirection?>(null) }
+    var isStopPressed by remember { mutableStateOf(false) }
+
     val currentOnHoldStart by rememberUpdatedState(onHoldStart)
     val currentOnHoldStop by rememberUpdatedState(onHoldStop)
+    val currentOnEmergencyStop by rememberUpdatedState(onEmergencyStop)
+
+    val outerRingBorder = when {
+        !isConnected -> StopRed.copy(alpha = 0.55f)
+        isWeakSignal -> StatusWarning.copy(alpha = 0.65f)
+        else -> HairlineBorder
+    }
 
     DisposableEffect(Unit) {
         onDispose {
-            if (isPressed) {
-                isPressed = false
+            if (pressedDirection != null) {
+                pressedDirection = null
                 currentOnHoldStop()
             }
         }
     }
 
-    // Menggunakan pointerInput langsung (tanpa Surface onClick) agar bebas tap-timeout 100ms dari verticalScroll
-    Surface(
-        color = if (isPressed) AccentPrimary else SurfaceElevated,
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, if (isPressed) AccentPrimary else HairlineBorder),
+    Box(
         modifier = Modifier
-            .size(buttonSize)
+            .size(padSize)
+            .clip(CircleShape)
+            .background(BgRecessed)
+            .border(1.dp, outerRingBorder, CircleShape)
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    down.consume()
-                    isPressed = true
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    currentOnHoldStart()
-                    try {
-                        waitForUpOrCancellation()
-                    } finally {
-                        if (isPressed) {
-                            isPressed = false
-                            currentOnHoldStop()
+                    val cx = size.width / 2f
+                    val cy = size.height / 2f
+                    val outerR = size.width * 0.48f
+                    val innerGapR = size.width * 0.205f
+
+                    val dx = down.position.x - cx
+                    val dy = down.position.y - cy
+                    val r = hypot(dx, dy)
+
+                    if (r <= innerGapR) {
+                        down.consume()
+                        isStopPressed = true
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        currentOnEmergencyStop()
+                        try {
+                            waitForUpOrCancellation()
+                        } finally {
+                            isStopPressed = false
+                        }
+                    } else if (r <= outerR * 1.08f) {
+                        down.consume()
+                        val angleDeg = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
+                        val dir = when {
+                            angleDeg >= -135f && angleDeg < -45f -> MoveDirection.FORWARD
+                            angleDeg >= -45f && angleDeg < 45f -> MoveDirection.RIGHT
+                            angleDeg >= 45f && angleDeg < 135f -> MoveDirection.BACKWARD
+                            else -> MoveDirection.LEFT
+                        }
+                        pressedDirection = dir
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        currentOnHoldStart(dir)
+                        try {
+                            waitForUpOrCancellation()
+                        } finally {
+                            if (pressedDirection != null) {
+                                pressedDirection = null
+                                currentOnHoldStop()
+                            }
                         }
                     }
                 }
             }
+            .drawWithCache {
+                val w = size.width
+                val cx = w / 2f
+                val cy = size.height / 2f
+                val outerR = w * 0.475f
+                val innerGapR = w * 0.215f
+                val stopR = w * 0.178f
+                val strokeStyle = Stroke(width = 1.2.dp.toPx(), join = StrokeJoin.Round)
+                val chevStroke = Stroke(
+                    width = 2.6.dp.toPx(),
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round
+                )
+                val stopRingStroke = Stroke(width = 1.dp.toPx())
+                val center = Offset(cx, cy)
+
+                val outerRect = Rect(cx - outerR, cy - outerR, cx + outerR, cy + outerR)
+                val innerRect = Rect(cx - innerGapR, cy - innerGapR, cx + innerGapR, cy + innerGapR)
+
+                val specs = listOf(
+                    Triple(MoveDirection.FORWARD, -131f, 0f),
+                    Triple(MoveDirection.RIGHT, -41f, 90f),
+                    Triple(MoveDirection.BACKWARD, 49f, 180f),
+                    Triple(MoveDirection.LEFT, 139f, -90f)
+                )
+
+                val cachedSectors = specs.map { (dir, startDeg, chevRot) ->
+                    val sectorPath = Path().apply {
+                        arcTo(outerRect, startDeg, 82f, true)
+                        arcTo(innerRect, startDeg + 82f, -82f, false)
+                        close()
+                    }
+                    val midDeg = startDeg + 41f
+                    val midRad = midDeg * (PI / 180.0)
+                    val midR = (outerR + innerGapR) * 0.50f
+                    val iconCx = cx + (midR * cos(midRad)).toFloat()
+                    val iconCy = cy + (midR * sin(midRad)).toFloat()
+                    val chevSize = w * 0.068f
+                    val chevPath = Path().apply {
+                        moveTo(iconCx - chevSize, iconCy + chevSize * 0.45f)
+                        lineTo(iconCx, iconCy - chevSize * 0.55f)
+                        lineTo(iconCx + chevSize, iconCy + chevSize * 0.45f)
+                    }
+                    CachedSector(dir, sectorPath, chevPath, Offset(iconCx, iconCy), chevRot)
+                }
+
+                val stopBorderColor = Color.White.copy(alpha = 0.25f)
+
+                onDrawBehind {
+                    for (item in cachedSectors) {
+                        val active = pressedDirection == item.direction
+                        drawPath(
+                            path = item.sectorPath,
+                            color = if (active) AccentPrimary else SurfaceElevated
+                        )
+                        drawPath(
+                            path = item.sectorPath,
+                            color = if (active) AccentPrimary else HairlineBorder,
+                            style = strokeStyle
+                        )
+                        rotate(degrees = item.chevronRotation, pivot = item.pivot) {
+                            val chevronColor = when {
+                                active -> AccentOnPrimary
+                                !isConnected -> TextPrimary.copy(alpha = 0.45f)
+                                else -> TextPrimary
+                            }
+                            drawPath(
+                                path = item.chevronPath,
+                                color = chevronColor,
+                                style = chevStroke
+                            )
+                        }
+                    }
+
+                    drawCircle(
+                        color = if (isStopPressed) StopRedPressed else StopRed,
+                        radius = stopR,
+                        center = center
+                    )
+                    drawCircle(
+                        color = stopBorderColor,
+                        radius = stopR,
+                        center = center,
+                        style = stopRingStroke
+                    )
+                }
+            },
+        contentAlignment = Alignment.Center
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            ArrowTriangleIcon(
-                color = TextPrimary,
-                angleDegrees = arrowAngle,
-                size = 20.dp
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            StopOctagonIcon(color = Color.White, size = 16.dp)
+            Text(
+                text = "STOP",
+                style = TelemetryLabelStyle,
+                color = Color.White,
+                fontSize = 8.sp,
+                fontWeight = FontWeight.ExtraBold,
+                modifier = Modifier.padding(top = 2.dp)
             )
         }
     }
 }
 
 @Composable
-private fun StopButton(
-    buttonSize: Dp = 72.dp,
-    onClick: () -> Unit
+private fun VerticalThrottleFader(
+    localSpeed: Float,
+    onLocalDragStart: () -> Unit,
+    onLocalSpeedUpdate: (Float) -> Unit,
+    onThrottledViewModelSync: (Float) -> Unit,
+    onDragFinish: (Float) -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    val haptic = LocalHapticFeedback.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
+    val currentOnDragStart by rememberUpdatedState(onLocalDragStart)
+    val currentOnLocalUpdate by rememberUpdatedState(onLocalSpeedUpdate)
+    val currentOnSync by rememberUpdatedState(onThrottledViewModelSync)
+    val currentOnFinish by rememberUpdatedState(onDragFinish)
 
-    Surface(
-        onClick = {
-            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-            onClick()
-        },
-        interactionSource = interactionSource,
-        color = if (isPressed) Color(0xFFB91C1C) else StopRed,
-        shape = RoundedCornerShape(16.dp),
-        modifier = Modifier.size(buttonSize)
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Text(
-                text = "STOP",
-                color = Color.White,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.6.sp
-            )
-        }
-    }
+    val fraction = ((localSpeed - 100f) / 155f).coerceIn(0f, 1f)
+
+    Box(
+        modifier = modifier
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    val pad = 12.dp.toPx()
+                    val usableH = (size.height - pad * 2f).coerceAtLeast(1f)
+
+                    fun computePwm(y: Float): Float {
+                        val frac = (1f - ((y - pad) / usableH)).coerceIn(0f, 1f)
+                        return 100f + frac * 155f
+                    }
+
+                    currentOnDragStart()
+                    var latest = computePwm(down.position.y)
+                    currentOnLocalUpdate(latest)
+                    var lastSyncMs = System.currentTimeMillis()
+                    currentOnSync(latest)
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id }
+                            ?: event.changes.firstOrNull()
+                        if (change == null || !change.pressed) {
+                            currentOnFinish(latest)
+                            break
+                        }
+                        change.consume()
+                        latest = computePwm(change.position.y)
+                        currentOnLocalUpdate(latest)
+                        val now = System.currentTimeMillis()
+                        if (now - lastSyncMs >= 75L) {
+                            lastSyncMs = now
+                            currentOnSync(latest)
+                        }
+                    }
+                }
+            }
+            .drawWithCache {
+                val w = size.width
+                val h = size.height
+                val cx = w / 2f
+                val pad = 12.dp.toPx()
+                val trackH = (h - pad * 2f).coerceAtLeast(1f)
+                val trackW = 10.dp.toPx()
+                val trackRadius = CornerRadius(trackW / 2f, trackW / 2f)
+                val trackStroke = Stroke(width = 1.dp.toPx())
+                val tickStrokePx = 1.dp.toPx()
+                val capW = 34.dp.toPx()
+                val capH = 16.dp.toPx()
+                val capRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx())
+                val capStroke = Stroke(width = 1.3.dp.toPx())
+                val notchStrokePx = 2.dp.toPx()
+                val trackTopLeft = Offset(cx - trackW / 2f, pad)
+                val trackSize = Size(trackW, trackH)
+                val tickLeftX1 = cx - 18.dp.toPx()
+                val tickLeftX2 = cx - 10.dp.toPx()
+                val tickRightX1 = cx + 10.dp.toPx()
+                val tickRightX2 = cx + 18.dp.toPx()
+
+                onDrawBehind {
+                    for (i in 0..4) {
+                        val ty = pad + (trackH / 4f) * i
+                        drawLine(HairlineBorder, Offset(tickLeftX1, ty), Offset(tickLeftX2, ty), tickStrokePx)
+                        drawLine(HairlineBorder, Offset(tickRightX1, ty), Offset(tickRightX2, ty), tickStrokePx)
+                    }
+
+                    drawRoundRect(BgRecessed, trackTopLeft, trackSize, trackRadius)
+                    drawRoundRect(HairlineBorder, trackTopLeft, trackSize, trackRadius, style = trackStroke)
+
+                    val thumbY = pad + trackH * (1f - fraction)
+                    val fillH = (pad + trackH) - thumbY
+                    if (fillH > 0f) {
+                        drawRoundRect(
+                            color = AccentPrimary,
+                            topLeft = Offset(cx - trackW / 2f, thumbY),
+                            size = Size(trackW, fillH),
+                            cornerRadius = trackRadius
+                        )
+                    }
+
+                    val capTopLeft = Offset(cx - capW / 2f, thumbY - capH / 2f)
+                    val capSize = Size(capW, capH)
+                    drawRoundRect(SurfaceElevated, capTopLeft, capSize, capRadius)
+                    drawRoundRect(AccentPrimary, capTopLeft, capSize, capRadius, style = capStroke)
+                    drawLine(
+                        color = AccentPrimary,
+                        start = Offset(cx - capW * 0.28f, thumbY),
+                        end = Offset(cx + capW * 0.28f, thumbY),
+                        strokeWidth = notchStrokePx,
+                        cap = StrokeCap.Round
+                    )
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) { }
 }

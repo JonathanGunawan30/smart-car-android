@@ -18,6 +18,7 @@ import com.jonathangunawan.smartcar.domain.model.CommandResolution
 import com.jonathangunawan.smartcar.domain.model.MoveDirection
 import com.jonathangunawan.smartcar.domain.model.RobotAction
 import com.jonathangunawan.smartcar.domain.model.RobotMode
+import com.jonathangunawan.smartcar.domain.model.SignalQuality
 import com.jonathangunawan.smartcar.domain.model.SignalStatus
 import com.jonathangunawan.smartcar.domain.model.TelemetryState
 import com.jonathangunawan.smartcar.domain.model.WemosTransportMode
@@ -26,15 +27,19 @@ import com.jonathangunawan.smartcar.platform.NetworkSnapshot
 import com.jonathangunawan.smartcar.platform.VoiceFeedbackManager
 import com.jonathangunawan.smartcar.platform.VoiceRecognizerManager
 import com.jonathangunawan.smartcar.ui.state.SmartCarUiState
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 class SmartCarViewModel(
@@ -65,10 +70,18 @@ class SmartCarViewModel(
     private var lastHoldReleaseAtMs: Long = 0L
     @Volatile
     private var resolvedIpUrl: String? = null
-    private var latestWemosRssi: Int? = null
+    private var smoothedWemosRssi: Int? = null
+    private var smoothedAndroidRssi: Int? = null
     private var latestLatencyMs: Long? = null
     private var latestWifiMode: String = "--"
     private var consecutiveTelemetryFailures = 0
+    private val recentDistances = ArrayDeque<Int>(3)
+    private var consecutiveZeroDistances = 0
+    private val initialSettingsReady = CompletableDeferred<Unit>()
+    private var hasConnectedOnce = false
+    private var consecutiveWeakSignals = 0
+    private var wasWeakAlertActive = false
+    private var lastRangeAlertTtsAtMs = 0L
 
     init {
         networkSignalMonitor.start()
@@ -86,9 +99,13 @@ class SmartCarViewModel(
                 if (urlChanged) {
                     resolvedIpUrl = null
                     consecutiveTelemetryFailures = 0
+                    smoothedWemosRssi = null
+                    recentDistances.clear()
+                    consecutiveZeroDistances = 0
                     smartCarRepository.disconnectWebSocket()
                 }
                 _uiState.update { it.copy(settings = saved) }
+                initialSettingsReady.complete(Unit)
             }
         }
     }
@@ -96,9 +113,15 @@ class SmartCarViewModel(
     private fun observeNetworkSnapshot() {
         viewModelScope.launch {
             networkSignalMonitor.snapshot.collect { net ->
+                smoothedAndroidRssi = smoothRssi(smoothedAndroidRssi, net.androidWifiRssiDbm)
                 _uiState.update { state ->
-                    val updatedSignal = buildSignalStatus(state.telemetry.isConnected, net)
-                    state.copy(telemetry = state.telemetry.copy(signal = updatedSignal))
+                    val updatedSignal = buildSignalStatus(
+                        isConnected = state.telemetry.isConnected,
+                        net = net,
+                        previousQuality = state.telemetry.signal.quality
+                    )
+                    if (updatedSignal == state.telemetry.signal) state
+                    else state.copy(telemetry = state.telemetry.copy(signal = updatedSignal))
                 }
             }
         }
@@ -122,6 +145,7 @@ class SmartCarViewModel(
     private fun observeWebSocketTelemetry() {
         viewModelScope.launch {
             smartCarRepository.webSocketTelemetry?.collect { dto ->
+                if (activeHoldDirection != null || _uiState.value.showSettings) return@collect
                 applyTelemetryDto(
                     dto = dto,
                     configuredUrl = _uiState.value.settings.wemosUrl,
@@ -138,7 +162,8 @@ class SmartCarViewModel(
                         state.telemetry.isConnected -> WemosTransportMode.HTTP
                         else -> WemosTransportMode.DISCONNECTED
                     }
-                    state.copy(telemetry = state.telemetry.copy(transportMode = nextTransport))
+                    if (nextTransport == state.telemetry.transportMode) state
+                    else state.copy(telemetry = state.telemetry.copy(transportMode = nextTransport))
                 }
             }
         }
@@ -159,19 +184,55 @@ class SmartCarViewModel(
         resolvedIpUrl = "http://$cleanIp$portSuffix"
     }
 
+    private fun smoothRssi(previous: Int?, raw: Int?): Int? {
+        val valid = raw?.takeIf { it in -120..-1 } ?: return null
+        return if (previous == null) valid
+        else ((previous * 0.75) + (valid * 0.25)).roundToInt()
+    }
+
+    private fun stabilizeDistanceCm(rawDistanceCm: Int): Int {
+        if (rawDistanceCm > 0) {
+            consecutiveZeroDistances = 0
+            if (recentDistances.size >= 3) {
+                recentDistances.removeFirst()
+            }
+            recentDistances.addLast(rawDistanceCm)
+            val sorted = recentDistances.sorted()
+            return sorted[sorted.size / 2]
+        }
+        consecutiveZeroDistances++
+        if (consecutiveZeroDistances < 2 && recentDistances.isNotEmpty()) {
+            val sorted = recentDistances.sorted()
+            return sorted[sorted.size / 2]
+        }
+        recentDistances.clear()
+        return 0
+    }
+
     private fun applyTelemetryDto(
         dto: WemosTelemetryDto,
         configuredUrl: String,
         transportMode: WemosTransportMode
     ) {
         consecutiveTelemetryFailures = 0
-        latestWemosRssi = dto.rssiDbm
+        smoothedWemosRssi = smoothRssi(smoothedWemosRssi, dto.rssiDbm)
         latestLatencyMs = dto.latencyMs
         latestWifiMode = dto.wifiMode
         updateResolvedIpCache(configuredUrl, dto.ip)
 
         val net = networkSignalMonitor.snapshot.value
-        val signal = buildSignalStatus(isConnected = true, net = net)
+        smoothedAndroidRssi = smoothRssi(smoothedAndroidRssi, net.androidWifiRssiDbm)
+        val stableDistanceCm = stabilizeDistanceCm(dto.distanceCm)
+        val previousQuality = _uiState.value.telemetry.signal.quality
+        val signal = buildSignalStatus(isConnected = true, net = net, previousQuality = previousQuality)
+
+        val wasPreviouslyConnected = _uiState.value.telemetry.isConnected
+        val shouldBumpRangeAlert = evaluateConnectionTransitions(
+            nowConnected = true,
+            wasConnected = wasPreviouslyConnected,
+            quality = signal.quality,
+            ttsEnabled = _uiState.value.settings.ttsEnabled
+        )
 
         _uiState.update { state ->
             val syncedSpeed = if (state.isDraggingSpeed) {
@@ -185,63 +246,111 @@ class SmartCarViewModel(
                 state.activeDriveLabel == "Stopped" -> "Stopped"
                 else -> "Idle"
             }
-            state.copy(
-                telemetry = TelemetryState(
-                    isConnected = true,
-                    distanceCm = dto.distanceCm,
-                    robotMode = dto.mode,
-                    lampOn = dto.lampOn,
-                    speed = dto.speed,
-                    wemosIp = dto.ip,
-                    wifiMode = dto.wifiMode,
-                    freeHeapBytes = dto.freeHeapBytes,
-                    transportMode = transportMode,
-                    signal = signal,
-                    lastError = null
-                ),
-                speedSliderValue = syncedSpeed,
-                activeDriveLabel = driveLabel
+
+            val prev = state.telemetry
+            val latencyChangedSignificantly = abs((prev.signal.latencyMs ?: 0L) - (signal.latencyMs ?: 0L)) >= 5L
+            val normalizedLatency = if (latencyChangedSignificantly || prev.signal.latencyMs == null) {
+                signal.latencyMs
+            } else {
+                prev.signal.latencyMs
+            }
+            val nextSignal = signal.copy(latencyMs = normalizedLatency)
+
+            val nextTelemetry = TelemetryState(
+                isConnected = true,
+                distanceCm = stableDistanceCm,
+                robotMode = dto.mode,
+                lampOn = dto.lampOn,
+                speed = dto.speed,
+                wemosIp = dto.ip,
+                wifiMode = dto.wifiMode,
+                freeHeapBytes = dto.freeHeapBytes,
+                transportMode = transportMode,
+                signal = nextSignal,
+                lastError = null
             )
+
+            val nextTick = if (shouldBumpRangeAlert) state.rangeAlertTick + 1 else state.rangeAlertTick
+            if (prev == nextTelemetry &&
+                state.speedSliderValue == syncedSpeed &&
+                state.activeDriveLabel == driveLabel &&
+                state.hasConnectedOnce == hasConnectedOnce &&
+                state.rangeAlertTick == nextTick
+            ) {
+                state
+            } else {
+                state.copy(
+                    telemetry = nextTelemetry,
+                    speedSliderValue = syncedSpeed,
+                    activeDriveLabel = driveLabel,
+                    hasConnectedOnce = hasConnectedOnce,
+                    rangeAlertTick = nextTick
+                )
+            }
         }
     }
 
     private fun startTelemetryLoop() {
         telemetryJob?.cancel()
         telemetryJob = viewModelScope.launch {
+            initialSettingsReady.await()
             while (isActive) {
                 val recentlyReleased = System.currentTimeMillis() - lastHoldReleaseAtMs < 350L
-                if (activeHoldDirection != null || recentlyReleased) {
+                val wsConnected = smartCarRepository.isWebSocketConnected?.value == true
+
+                if (wsConnected) {
+                    // Tetap kirim ping ringan agar idle timeout Wemos tidak pernah habis (meski Settings dibuka)
+                    if (activeHoldDirection == null && !recentlyReleased) {
+                        smartCarRepository.pingWebSocket()
+                    }
+                    // Segera bangun jika WebSocket putus agar fallback & rekoneksi berjalan tanpa jeda 2.5 detik
+                    withTimeoutOrNull(2500L) {
+                        smartCarRepository.isWebSocketConnected?.first { !it }
+                    }
+                    continue
+                }
+
+                if (activeHoldDirection != null || recentlyReleased || _uiState.value.showSettings) {
                     delay(250L)
                     continue
                 }
 
+                // Refresh aktif RSSI Wi-Fi Android agar selalu akurat
+                networkSignalMonitor.refresh()
+
                 val configuredUrl = _uiState.value.settings.wemosUrl
                 val targetUrl = resolvedIpUrl ?: configuredUrl
-                val wsConnected = smartCarRepository.isWebSocketConnected?.value == true
 
-                if (wsConnected) {
-                    // Saat WebSocket aktif, Wemos push telemetri otomatis setiap 500 ms.
-                    // Ping ringan hanya untuk update RTT latency tanpa beban HTTP.
-                    smartCarRepository.pingWebSocket()
-                    delay(1500L)
-                    continue
-                }
-
-                // Fallback HTTP polling jika WebSocket belum terhubung
                 val result = smartCarRepository.fetchTelemetry(targetUrl)
                 val net = networkSignalMonitor.snapshot.value
 
                 result.fold(
                     onSuccess = { dto ->
-                        applyTelemetryDto(dto, configuredUrl, WemosTransportMode.HTTP)
+                        if (smartCarRepository.isWebSocketConnected?.value != true) {
+                            applyTelemetryDto(dto, configuredUrl, WemosTransportMode.HTTP)
+                        }
                         smartCarRepository.ensureWebSocketConnected(effectiveWemosUrl())
                     },
                     onFailure = { err ->
                         consecutiveTelemetryFailures++
-                        if (consecutiveTelemetryFailures >= 2) {
+                        if (consecutiveTelemetryFailures >= 3) {
                             resolvedIpUrl = null
-                            latestWemosRssi = null
+                            smoothedWemosRssi = null
                             latestLatencyMs = null
+                            recentDistances.clear()
+                            consecutiveZeroDistances = 0
+
+                            val wasPreviouslyConnected = _uiState.value.telemetry.isConnected
+                            val shouldBumpAlert = evaluateConnectionTransitions(
+                                nowConnected = false,
+                                wasConnected = wasPreviouslyConnected,
+                                quality = SignalQuality.NONE,
+                                ttsEnabled = _uiState.value.settings.ttsEnabled
+                            )
+                            if (wasPreviouslyConnected) {
+                                cancelActiveMotionLoopsOnDisconnect()
+                            }
+
                             val signal = buildSignalStatus(isConnected = false, net = net)
                             _uiState.update { state ->
                                 state.copy(
@@ -250,7 +359,9 @@ class SmartCarViewModel(
                                         transportMode = WemosTransportMode.DISCONNECTED,
                                         signal = signal,
                                         lastError = err.message
-                                    )
+                                    ),
+                                    activeDriveLabel = if (wasPreviouslyConnected) "Idle" else state.activeDriveLabel,
+                                    rangeAlertTick = if (shouldBumpAlert) state.rangeAlertTick + 1 else state.rangeAlertTick
                                 )
                             }
                             smartCarRepository.ensureWebSocketConnected(configuredUrl)
@@ -262,14 +373,85 @@ class SmartCarViewModel(
         }
     }
 
-    private fun buildSignalStatus(isConnected: Boolean, net: NetworkSnapshot): SignalStatus {
+    private fun evaluateConnectionTransitions(
+        nowConnected: Boolean,
+        wasConnected: Boolean,
+        quality: SignalQuality,
+        ttsEnabled: Boolean
+    ): Boolean {
+        val now = System.currentTimeMillis()
+        if (nowConnected) {
+            val reconnectedAfterDrop = hasConnectedOnce && !wasConnected
+            hasConnectedOnce = true
+            if (reconnectedAfterDrop) {
+                consecutiveWeakSignals = 0
+                wasWeakAlertActive = false
+                if (ttsEnabled) {
+                    lastRangeAlertTtsAtMs = now
+                    voiceFeedbackManager.speak("Tersambung kembali", enabled = true, flushQueue = true)
+                }
+            }
+
+            if (quality == SignalQuality.WEAK) {
+                consecutiveWeakSignals++
+                if (consecutiveWeakSignals >= 2 && !wasWeakAlertActive) {
+                    wasWeakAlertActive = true
+                    if (ttsEnabled && now - lastRangeAlertTtsAtMs >= RANGE_ALERT_COOLDOWN_MS) {
+                        lastRangeAlertTtsAtMs = now
+                        voiceFeedbackManager.speak(
+                            "Sinyal lemah, mobil terlalu jauh",
+                            enabled = true,
+                            flushQueue = false
+                        )
+                    }
+                    return true
+                }
+            } else {
+                consecutiveWeakSignals = 0
+                wasWeakAlertActive = false
+            }
+            return false
+        }
+
+        consecutiveWeakSignals = 0
+        wasWeakAlertActive = false
+        if (hasConnectedOnce && wasConnected) {
+            if (ttsEnabled) {
+                lastRangeAlertTtsAtMs = now
+                voiceFeedbackManager.speak("Koneksi terputus", enabled = true, flushQueue = true)
+            }
+            return true
+        }
+        return false
+    }
+
+    private fun cancelActiveMotionLoopsOnDisconnect() {
+        activeHoldDirection = null
+        manualHoldJob?.cancel()
+        manualHoldJob = null
+        actionQueueJob?.cancel()
+        actionQueueJob = null
+    }
+
+    fun onRetryConnection() {
+        consecutiveTelemetryFailures = 0
+        startTelemetryLoop()
+        smartCarRepository.ensureWebSocketConnected(effectiveWemosUrl(), forceRetry = true)
+    }
+
+    private fun buildSignalStatus(
+        isConnected: Boolean,
+        net: NetworkSnapshot,
+        previousQuality: SignalQuality = SignalQuality.NONE
+    ): SignalStatus {
         return SignalStatus.evaluate(
             isConnected = isConnected,
-            androidRssiDbm = net.androidWifiRssiDbm,
-            wemosRssiDbm = latestWemosRssi,
+            androidRssiDbm = smoothedAndroidRssi,
+            wemosRssiDbm = smoothedWemosRssi,
             latencyMs = latestLatencyMs,
             wifiMode = latestWifiMode,
-            transportLabel = net.transportLabel
+            transportLabel = net.transportLabel,
+            previousQuality = previousQuality
         )
     }
 
@@ -404,6 +586,7 @@ class SmartCarViewModel(
                         executeRobotSteps(
                             steps = steps,
                             wemosUrl = effectiveWemosUrl(),
+                            invertSteering = snapshot.settings.invertSteering,
                             ttsEnabled = snapshot.settings.ttsEnabled
                         )
                     }
@@ -415,11 +598,16 @@ class SmartCarViewModel(
     private fun executeRobotSteps(
         steps: List<ActionStep>,
         wemosUrl: String,
+        invertSteering: Boolean,
         ttsEnabled: Boolean
     ) {
         actionQueueJob?.cancel()
         actionQueueJob = viewModelScope.launch {
-            val result = smartCarRepository.executeActionQueue(wemosUrl, steps) { index, total, step, isLast ->
+            val result = smartCarRepository.executeActionQueue(
+                wemosUrl = wemosUrl,
+                steps = steps,
+                invertSteering = invertSteering
+            ) { index, total, step, isLast ->
                 val stepLabel = when (val act = step.action) {
                     is RobotAction.Move -> act.direction.displayLabel
                     is RobotAction.Stop -> "Stopped"
@@ -443,20 +631,37 @@ class SmartCarViewModel(
                         is RobotAction.Stop -> act.durationMs
                         else -> null
                     }
-                    val isShortStepWithFollowing = !isLast && (durMs == null || durMs < 800)
+                    // Langkah pertama flush agar langsung bicara; langkah berikutnya QUEUE_ADD agar tidak memotong suara sebelumnya
+                    val flush = (index == 0)
+                    val isShortStepWithFollowing = !isLast && (durMs == null || durMs < 1400)
                     if (isShortStepWithFollowing) {
-                        voiceFeedbackManager.speakAndAwait(step.spokenCue, enabled = true, maxWaitMs = 1900L)
+                        voiceFeedbackManager.speakAndAwait(
+                            text = step.spokenCue,
+                            enabled = true,
+                            flushQueue = flush,
+                            maxWaitMs = 3200L
+                        )
                     } else {
-                        voiceFeedbackManager.speak(step.spokenCue, enabled = true)
+                        voiceFeedbackManager.speak(
+                            text = step.spokenCue,
+                            enabled = true,
+                            flushQueue = flush
+                        )
                     }
                 }
             }
 
             if (result.isFailure) {
-                _uiState.update {
-                    it.copy(
-                        lastResponse = "Gagal kirim ke mobil: ${result.exceptionOrNull()?.message ?: "Wemos tidak terjangkau"}"
+                val reason = result.exceptionOrNull()?.message ?: "Wemos tidak terjangkau"
+                _uiState.update { state ->
+                    state.copy(
+                        activeDriveLabel = "Idle",
+                        lastResponse = "Perintah dihentikan: $reason",
+                        rangeAlertTick = state.rangeAlertTick + 1
                     )
+                }
+                if (ttsEnabled) {
+                    voiceFeedbackManager.speak("Koneksi terputus, mobil berhenti", enabled = true, flushQueue = true)
                 }
             } else {
                 _uiState.update { state ->
@@ -485,13 +690,15 @@ class SmartCarViewModel(
 
         manualHoldJob = viewModelScope.launch {
             val url = effectiveWemosUrl()
-            smartCarRepository.sendManualMoveHold(url, direction)
+            val invert = _uiState.value.settings.invertSteering
+            smartCarRepository.sendManualMoveHold(url, direction, invertSteering = invert)
             while (isActive && activeHoldDirection == direction) {
                 delay(450L)
                 if (!isActive || activeHoldDirection != direction) break
                 smartCarRepository.sendManualMoveHold(
                     wemosUrl = effectiveWemosUrl(),
                     direction = direction,
+                    invertSteering = _uiState.value.settings.invertSteering,
                     skipIfConditionFalse = { activeHoldDirection == direction }
                 )
             }
@@ -580,11 +787,30 @@ class SmartCarViewModel(
         _uiState.update { it.copy(showSettings = false) }
     }
 
+    fun onUpdateSettingsLive(updated: AppSettings) {
+        val normalized = updated.normalized()
+        val urlChanged = normalized.wemosUrl != _uiState.value.settings.wemosUrl
+        if (urlChanged) {
+            resolvedIpUrl = null
+            consecutiveTelemetryFailures = 0
+            smoothedWemosRssi = null
+            smartCarRepository.disconnectWebSocket()
+        }
+        viewModelScope.launch {
+            settingsRepository.updateSettings(normalized)
+            _uiState.update { it.copy(settings = normalized) }
+        }
+    }
+
     fun onSaveSettings(updated: AppSettings) {
         val normalized = updated.normalized()
-        resolvedIpUrl = null
-        consecutiveTelemetryFailures = 0
-        smartCarRepository.disconnectWebSocket()
+        val urlChanged = normalized.wemosUrl != _uiState.value.settings.wemosUrl
+        if (urlChanged) {
+            resolvedIpUrl = null
+            consecutiveTelemetryFailures = 0
+            smoothedWemosRssi = null
+            smartCarRepository.disconnectWebSocket()
+        }
         viewModelScope.launch {
             settingsRepository.updateSettings(normalized)
             _uiState.update { it.copy(settings = normalized, showSettings = false) }
@@ -602,6 +828,8 @@ class SmartCarViewModel(
     }
 
     companion object {
+        private const val RANGE_ALERT_COOLDOWN_MS = 15_000L
+
         val Factory: ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>, extras: androidx.lifecycle.viewmodel.CreationExtras): T {

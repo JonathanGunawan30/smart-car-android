@@ -6,7 +6,7 @@ import androidx.compose.runtime.Composable
 
 private val AppColorScheme = darkColorScheme(
     primary = AccentPrimary,
-    onPrimary = TextPrimary,
+    onPrimary = AccentOnPrimary,
     secondary = SurfaceElevated,
     onSecondary = TextPrimary,
     background = BgCanvas,

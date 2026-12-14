@@ -1,10 +1,12 @@
 package com.jonathangunawan.smartcar.ui.state
 
+import androidx.compose.runtime.Immutable
 import com.jonathangunawan.smartcar.domain.model.ActiveAiSource
 import com.jonathangunawan.smartcar.domain.model.AiEngineMode
 import com.jonathangunawan.smartcar.domain.model.AppSettings
 import com.jonathangunawan.smartcar.domain.model.TelemetryState
 
+@Immutable
 data class SmartCarUiState(
     val telemetry: TelemetryState = TelemetryState(),
     val settings: AppSettings = AppSettings(),
@@ -20,5 +22,7 @@ data class SmartCarUiState(
     val speedSliderValue: Float = 220f,
     val isDraggingSpeed: Boolean = false,
     val showSettings: Boolean = false,
-    val requestAudioPermission: Boolean = false
+    val requestAudioPermission: Boolean = false,
+    val hasConnectedOnce: Boolean = false,
+    val rangeAlertTick: Int = 0
 )

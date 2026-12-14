@@ -8,10 +8,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -24,20 +22,24 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.jonathangunawan.smartcar.domain.model.AiEngineMode
+import com.jonathangunawan.smartcar.domain.model.AppSettings
 import com.jonathangunawan.smartcar.domain.model.MoveDirection
 import com.jonathangunawan.smartcar.domain.model.RobotMode
-import com.jonathangunawan.smartcar.ui.components.DriveControlCard
-import com.jonathangunawan.smartcar.ui.components.ModeSelector
+import com.jonathangunawan.smartcar.domain.model.SignalQuality
+import com.jonathangunawan.smartcar.ui.components.CockpitHudSection
+import com.jonathangunawan.smartcar.ui.components.ConnectionAlertStrip
+import com.jonathangunawan.smartcar.ui.components.DriveControlDeck
 import com.jonathangunawan.smartcar.ui.components.SettingsSheetContent
-import com.jonathangunawan.smartcar.ui.components.TelemetryCard
 import com.jonathangunawan.smartcar.ui.components.TopStatusBar
-import com.jonathangunawan.smartcar.ui.components.VoiceAiCard
+import com.jonathangunawan.smartcar.ui.components.VoiceAiDock
 import com.jonathangunawan.smartcar.ui.state.SmartCarUiState
 import com.jonathangunawan.smartcar.ui.theme.BgCanvas
 import com.jonathangunawan.smartcar.ui.theme.SmartCarTheme
@@ -64,11 +66,19 @@ fun SmartCarRoute(
         }
     }
 
+    LaunchedEffect(uiState.rangeAlertTick) {
+        if (uiState.rangeAlertTick > 0) {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        }
+    }
+
     SmartCarScreen(
         uiState = uiState,
         modifier = modifier,
         onOpenSettings = viewModel::onOpenSettings,
         onCloseSettings = viewModel::onCloseSettings,
+        onRetryConnection = viewModel::onRetryConnection,
+        onUpdateSettingsLive = viewModel::onUpdateSettingsLive,
         onSaveSettings = viewModel::onSaveSettings,
         onSelectRobotMode = { mode ->
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -92,6 +102,11 @@ fun SmartCarRoute(
         onEmergencyStop = viewModel::onEmergencyStop,
         onSpeedChange = viewModel::onSpeedSliderChange,
         onSpeedChangeFinished = viewModel::onSpeedSliderFinished,
+        onSelectSpeedPreset = { pwm ->
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            viewModel.onSpeedSliderChange(pwm.toFloat())
+            viewModel.onSpeedSliderFinished()
+        },
         onLampToggle = { on ->
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             viewModel.onToggleLamp(on)
@@ -106,9 +121,11 @@ fun SmartCarScreen(
     modifier: Modifier = Modifier,
     onOpenSettings: () -> Unit = {},
     onCloseSettings: () -> Unit = {},
-    onSaveSettings: (com.jonathangunawan.smartcar.domain.model.AppSettings) -> Unit = {},
+    onRetryConnection: () -> Unit = {},
+    onUpdateSettingsLive: (AppSettings) -> Unit = {},
+    onSaveSettings: (AppSettings) -> Unit = {},
     onSelectRobotMode: (RobotMode) -> Unit = {},
-    onSelectAiMode: (com.jonathangunawan.smartcar.domain.model.AiEngineMode) -> Unit = {},
+    onSelectAiMode: (AiEngineMode) -> Unit = {},
     onToggleListen: () -> Unit = {},
     onCommandTextChange: (String) -> Unit = {},
     onSendCommand: () -> Unit = {},
@@ -117,45 +134,56 @@ fun SmartCarScreen(
     onEmergencyStop: () -> Unit = {},
     onSpeedChange: (Float) -> Unit = {},
     onSpeedChangeFinished: () -> Unit = {},
+    onSelectSpeedPreset: (Int) -> Unit = {},
     onLampToggle: (Boolean) -> Unit = {}
 ) {
     val configuration = LocalConfiguration.current
+    val density = LocalDensity.current
     val containerSize = LocalWindowInfo.current.containerSize
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE ||
         containerSize.width > containerSize.height
+    val containerHeightDp = with(density) { containerSize.height.toDp() }
 
     if (isLandscape) {
         Row(
             modifier = modifier
                 .fillMaxSize()
                 .background(BgCanvas)
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Column(
                 modifier = Modifier
                     .weight(1.05f)
                     .fillMaxHeight()
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 TopStatusBar(
                     isConnected = uiState.telemetry.isConnected,
                     wemosUrl = uiState.settings.wemosUrl,
                     wemosIp = uiState.telemetry.wemosIp,
                     wifiMode = uiState.telemetry.wifiMode,
+                    transportMode = uiState.telemetry.transportMode,
                     signal = uiState.telemetry.signal,
                     onOpenSettings = onOpenSettings
                 )
 
-                TelemetryCard(telemetry = uiState.telemetry)
-
-                ModeSelector(
-                    selectedMode = uiState.telemetry.robotMode,
-                    onSelectMode = onSelectRobotMode
+                ConnectionAlertStrip(
+                    isConnected = uiState.telemetry.isConnected,
+                    hasConnectedOnce = uiState.hasConnectedOnce,
+                    signal = uiState.telemetry.signal,
+                    onRetryConnection = onRetryConnection
                 )
 
-                VoiceAiCard(
+                CockpitHudSection(
+                    telemetry = uiState.telemetry,
+                    onSelectMode = onSelectRobotMode,
+                    onToggleLamp = onLampToggle,
+                    compact = true
+                )
+
+                VoiceAiDock(
                     aiMode = uiState.aiMode,
                     activeAiSource = uiState.activeAiSource,
                     fallbackReason = uiState.fallbackReason,
@@ -169,23 +197,28 @@ fun SmartCarScreen(
                     onSelectAiMode = onSelectAiMode,
                     onToggleListen = onToggleListen,
                     onCommandTextChange = onCommandTextChange,
-                    onSend = onSendCommand
+                    onSend = onSendCommand,
+                    compact = true
                 )
             }
 
             Column(
                 modifier = Modifier
                     .weight(0.95f)
-                    .fillMaxHeight()
-                    .verticalScroll(rememberScrollState()),
+                    .fillMaxHeight(),
                 verticalArrangement = Arrangement.Center
             ) {
-                DriveControlCard(
+                DriveControlDeck(
                     speed = uiState.speedSliderValue,
+                    slowPwm = uiState.settings.slowPwm,
+                    mediumPwm = uiState.settings.mediumPwm,
+                    fastPwm = uiState.settings.fastPwm,
+                    swapControlSides = uiState.settings.swapControlSides,
+                    isConnected = uiState.telemetry.isConnected,
+                    isWeakSignal = uiState.telemetry.signal.quality == SignalQuality.WEAK,
                     onSpeedChange = onSpeedChange,
                     onSpeedChangeFinished = onSpeedChangeFinished,
-                    lampOn = uiState.telemetry.lampOn,
-                    onLampToggle = onLampToggle,
+                    onSelectSpeedPreset = onSelectSpeedPreset,
                     activeDriveLabel = uiState.activeDriveLabel,
                     onHoldStart = onHoldStart,
                     onHoldStop = onHoldStop,
@@ -195,43 +228,69 @@ fun SmartCarScreen(
             }
         }
     } else {
-        Column(
-            modifier = modifier
+        val useSingleViewport = containerHeightDp >= 720.dp
+        val columnModifier = if (useSingleViewport) {
+            modifier
+                .fillMaxSize()
+                .background(BgCanvas)
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+        } else {
+            modifier
                 .fillMaxSize()
                 .background(BgCanvas)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+        }
+
+        Column(
+            modifier = columnModifier,
+            verticalArrangement = if (useSingleViewport) {
+                Arrangement.SpaceBetween
+            } else {
+                Arrangement.spacedBy(10.dp)
+            }
         ) {
             TopStatusBar(
                 isConnected = uiState.telemetry.isConnected,
                 wemosUrl = uiState.settings.wemosUrl,
                 wemosIp = uiState.telemetry.wemosIp,
                 wifiMode = uiState.telemetry.wifiMode,
+                transportMode = uiState.telemetry.transportMode,
                 signal = uiState.telemetry.signal,
                 onOpenSettings = onOpenSettings
             )
 
-            TelemetryCard(telemetry = uiState.telemetry)
-
-            ModeSelector(
-                selectedMode = uiState.telemetry.robotMode,
-                onSelectMode = onSelectRobotMode
+            ConnectionAlertStrip(
+                isConnected = uiState.telemetry.isConnected,
+                hasConnectedOnce = uiState.hasConnectedOnce,
+                signal = uiState.telemetry.signal,
+                onRetryConnection = onRetryConnection
             )
 
-            DriveControlCard(
+            CockpitHudSection(
+                telemetry = uiState.telemetry,
+                onSelectMode = onSelectRobotMode,
+                onToggleLamp = onLampToggle
+            )
+
+            DriveControlDeck(
                 speed = uiState.speedSliderValue,
+                slowPwm = uiState.settings.slowPwm,
+                mediumPwm = uiState.settings.mediumPwm,
+                fastPwm = uiState.settings.fastPwm,
+                swapControlSides = uiState.settings.swapControlSides,
+                isConnected = uiState.telemetry.isConnected,
+                isWeakSignal = uiState.telemetry.signal.quality == SignalQuality.WEAK,
                 onSpeedChange = onSpeedChange,
                 onSpeedChangeFinished = onSpeedChangeFinished,
-                lampOn = uiState.telemetry.lampOn,
-                onLampToggle = onLampToggle,
+                onSelectSpeedPreset = onSelectSpeedPreset,
                 activeDriveLabel = uiState.activeDriveLabel,
                 onHoldStart = onHoldStart,
                 onHoldStop = onHoldStop,
                 onEmergencyStop = onEmergencyStop
             )
 
-            VoiceAiCard(
+            VoiceAiDock(
                 aiMode = uiState.aiMode,
                 activeAiSource = uiState.activeAiSource,
                 fallbackReason = uiState.fallbackReason,
@@ -247,8 +306,6 @@ fun SmartCarScreen(
                 onCommandTextChange = onCommandTextChange,
                 onSend = onSendCommand
             )
-
-            Spacer(modifier = Modifier.height(8.dp))
         }
     }
 
@@ -261,13 +318,14 @@ fun SmartCarScreen(
         ) {
             SettingsSheetContent(
                 currentSettings = uiState.settings,
-                onSave = onSaveSettings
+                onLiveUpdate = onUpdateSettingsLive,
+                onSaveAndClose = onSaveSettings
             )
         }
     }
 }
 
-@Preview(showBackground = true, backgroundColor = 0xFF0F0F11)
+@Preview(showBackground = true, backgroundColor = 0xFF0A0C10)
 @Composable
 private fun SmartCarScreenPreview() {
     SmartCarTheme {
@@ -277,7 +335,7 @@ private fun SmartCarScreenPreview() {
 
 @Preview(
     showBackground = true,
-    backgroundColor = 0xFF0F0F11,
+    backgroundColor = 0xFF0A0C10,
     widthDp = 840,
     heightDp = 390
 )

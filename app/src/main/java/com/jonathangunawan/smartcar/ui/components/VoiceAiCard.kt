@@ -2,6 +2,7 @@ package com.jonathangunawan.smartcar.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,10 +12,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -22,6 +22,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -29,20 +31,22 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jonathangunawan.smartcar.domain.model.ActiveAiSource
 import com.jonathangunawan.smartcar.domain.model.AiEngineMode
+import com.jonathangunawan.smartcar.ui.theme.AccentOnPrimary
 import com.jonathangunawan.smartcar.ui.theme.AccentPrimary
-import com.jonathangunawan.smartcar.ui.theme.BgCanvas
+import com.jonathangunawan.smartcar.ui.theme.BgRecessed
 import com.jonathangunawan.smartcar.ui.theme.HairlineBorder
 import com.jonathangunawan.smartcar.ui.theme.StatusConnected
 import com.jonathangunawan.smartcar.ui.theme.StatusWarning
 import com.jonathangunawan.smartcar.ui.theme.StopRed
 import com.jonathangunawan.smartcar.ui.theme.SurfaceCard
 import com.jonathangunawan.smartcar.ui.theme.SurfaceElevated
+import com.jonathangunawan.smartcar.ui.theme.TelemetryLabelStyle
 import com.jonathangunawan.smartcar.ui.theme.TextMuted
 import com.jonathangunawan.smartcar.ui.theme.TextPrimary
 import com.jonathangunawan.smartcar.ui.theme.TextSecondary
 
 @Composable
-fun VoiceAiCard(
+fun VoiceAiDock(
     aiMode: AiEngineMode,
     activeAiSource: ActiveAiSource,
     fallbackReason: String?,
@@ -56,7 +60,8 @@ fun VoiceAiCard(
     onSelectAiMode: (AiEngineMode) -> Unit,
     onToggleListen: () -> Unit,
     onCommandTextChange: (String) -> Unit,
-    onSend: () -> Unit
+    onSend: () -> Unit,
+    compact: Boolean = false
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -65,53 +70,82 @@ fun VoiceAiCard(
         border = BorderStroke(1.dp, HairlineBorder)
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = if (compact) 10.dp else 11.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 7.dp else 8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Voice & AI",
-                    color = TextPrimary,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold
+                ActiveAiBadge(
+                    aiMode = aiMode,
+                    activeSource = activeAiSource,
+                    fallbackReason = fallbackReason
                 )
 
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     AiEngineMode.entries.forEach { mode ->
                         val selected = mode == aiMode
                         Surface(
                             onClick = { onSelectAiMode(mode) },
-                            color = if (selected) AccentPrimary else SurfaceElevated,
-                            shape = RoundedCornerShape(8.dp),
+                            color = if (selected) AccentPrimary else BgRecessed,
+                            shape = RoundedCornerShape(7.dp),
                             border = BorderStroke(
                                 1.dp,
                                 if (selected) AccentPrimary else HairlineBorder
                             )
                         ) {
                             Text(
-                                text = mode.label,
-                                color = if (selected) TextPrimary else TextSecondary,
-                                fontSize = 11.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                text = when (mode) {
+                                    AiEngineMode.AUTO -> "AUTO"
+                                    AiEngineMode.LLM -> "LLM"
+                                    AiEngineMode.ML -> "ML"
+                                },
+                                style = TelemetryLabelStyle,
+                                color = if (selected) AccentOnPrimary else TextSecondary,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
                     }
                 }
             }
 
-            // Indikator status aktif Auto / LLM / ML Offline
-            ActiveAiIndicatorRow(
-                aiMode = aiMode,
-                activeSource = activeAiSource,
-                fallbackReason = fallbackReason,
-                botName = botName,
-                requireWakeWord = requireWakeWord
-            )
+            // Live Step Output Strip
+            val statusOutput = when {
+                isProcessing -> activeAiSource.badgeText
+                fallbackReason != null -> "$lastResponse ($fallbackReason)"
+                else -> lastResponse
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(BgRecessed)
+                    .border(1.dp, HairlineBorder, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = ">",
+                    style = TelemetryLabelStyle,
+                    color = AccentPrimary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = statusOutput,
+                    color = if (fallbackReason != null) StatusWarning else TextSecondary,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -122,83 +156,78 @@ fun VoiceAiCard(
                     onClick = onToggleListen,
                     color = if (isListening) StopRed else AccentPrimary,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.size(50.dp)
+                    modifier = Modifier.size(46.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        MicIcon(color = Color.White, size = 20.dp)
+                        MicCapsuleIcon(
+                            color = if (isListening) Color.White else AccentOnPrimary,
+                            size = 19.dp
+                        )
                     }
                 }
 
-                OutlinedTextField(
-                    value = commandText,
-                    onValueChange = onCommandTextChange,
-                    placeholder = {
-                        val hint = when {
-                            isListening && partialTranscript.isNotBlank() -> "\"$partialTranscript\""
-                            isListening -> "Mendengarkan suara..."
-                            requireWakeWord -> "Ketik atau ucapkan \"Hei $botName...\""
-                            else -> "Perintah suara / teks..."
-                        }
-                        Text(
-                            text = hint,
-                            color = if (isListening) AccentPrimary else TextMuted,
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    singleLine = true,
+                // Input berbasis BasicTextField agar jauh lebih ringan daripada OutlinedTextField Material3
+                Surface(
+                    color = BgRecessed,
                     shape = RoundedCornerShape(12.dp),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { onSend() }),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = AccentPrimary,
-                        unfocusedBorderColor = HairlineBorder,
-                        focusedContainerColor = BgCanvas,
-                        unfocusedContainerColor = BgCanvas,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary
-                    ),
+                    border = BorderStroke(1.dp, HairlineBorder),
                     modifier = Modifier.weight(1f)
-                )
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 13.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        if (commandText.isEmpty()) {
+                            val hint = when {
+                                isListening && partialTranscript.isNotBlank() -> "\"$partialTranscript\""
+                                isListening -> "Mendengarkan suara..."
+                                requireWakeWord -> "Sebut \"Hei $botName...\""
+                                else -> "Bicara atau ketik perintah..."
+                            }
+                            Text(
+                                text = hint,
+                                color = if (isListening) AccentPrimary else TextMuted,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        BasicTextField(
+                            value = commandText,
+                            onValueChange = onCommandTextChange,
+                            singleLine = true,
+                            textStyle = TextStyle(color = TextPrimary, fontSize = 13.sp),
+                            cursorBrush = SolidColor(AccentPrimary),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { onSend() }),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
 
                 Surface(
                     onClick = onSend,
                     color = SurfaceElevated,
                     shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(1.dp, HairlineBorder),
-                    modifier = Modifier.size(50.dp)
+                    modifier = Modifier.size(46.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        SendIcon(color = TextPrimary, size = 18.dp)
+                        SendCommandIcon(color = TextPrimary, size = 17.dp)
                     }
                 }
             }
-
-            val statusOutput = if (isProcessing) {
-                activeAiSource.badgeText
-            } else {
-                lastResponse
-            }
-
-            Text(
-                text = statusOutput,
-                color = TextSecondary,
-                fontSize = 12.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
         }
     }
 }
 
 @Composable
-private fun ActiveAiIndicatorRow(
+private fun ActiveAiBadge(
     aiMode: AiEngineMode,
     activeSource: ActiveAiSource,
-    fallbackReason: String?,
-    botName: String,
-    requireWakeWord: Boolean
+    fallbackReason: String?
 ) {
     val dotColor = when (activeSource) {
         ActiveAiSource.AUTO_LLM, ActiveAiSource.LLM_ONLY -> StatusConnected
@@ -208,55 +237,27 @@ private fun ActiveAiIndicatorRow(
     }
 
     val badgeLabel = when {
-        aiMode == AiEngineMode.AUTO && activeSource == ActiveAiSource.IDLE -> "Auto • Prioritas LLM"
-        else -> activeSource.badgeText
+        aiMode == AiEngineMode.AUTO && activeSource == ActiveAiSource.IDLE -> "AUTO · PRIORITAS LLM"
+        else -> activeSource.badgeText.uppercase()
     }
 
     Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Surface(
-            color = SurfaceElevated,
-            shape = RoundedCornerShape(8.dp),
-            border = BorderStroke(1.dp, HairlineBorder)
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(dotColor)
-                )
-                Text(
-                    text = badgeLabel,
-                    color = TextPrimary,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            }
-        }
-
-        val rightNote = if (fallbackReason != null) {
-            fallbackReason
-        } else if (requireWakeWord) {
-            "Wajib: Hei $botName"
-        } else {
-            "Wake word opsional"
-        }
-
+        Box(
+            modifier = Modifier
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(dotColor)
+        )
         Text(
-            text = rightNote,
-            color = if (fallbackReason != null) StatusWarning else TextMuted,
-            fontSize = 11.sp,
+            text = badgeLabel,
+            style = TelemetryLabelStyle,
+            color = if (fallbackReason != null) StatusWarning else TextSecondary,
+            fontSize = 10.sp,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(start = 8.dp)
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
