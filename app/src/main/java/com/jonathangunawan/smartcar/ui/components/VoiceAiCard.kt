@@ -31,16 +31,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jonathangunawan.smartcar.domain.model.ActiveAiSource
 import com.jonathangunawan.smartcar.domain.model.AiEngineMode
+import com.jonathangunawan.smartcar.ui.theme.AccentInk
 import com.jonathangunawan.smartcar.ui.theme.AccentOnPrimary
 import com.jonathangunawan.smartcar.ui.theme.AccentPrimary
 import com.jonathangunawan.smartcar.ui.theme.BgRecessed
 import com.jonathangunawan.smartcar.ui.theme.HairlineBorder
+import com.jonathangunawan.smartcar.ui.theme.HairlineStrong
 import com.jonathangunawan.smartcar.ui.theme.StatusConnected
 import com.jonathangunawan.smartcar.ui.theme.StatusWarning
 import com.jonathangunawan.smartcar.ui.theme.StopRed
+import com.jonathangunawan.smartcar.ui.theme.SurfaceActive
 import com.jonathangunawan.smartcar.ui.theme.SurfaceCard
 import com.jonathangunawan.smartcar.ui.theme.SurfaceElevated
 import com.jonathangunawan.smartcar.ui.theme.TelemetryLabelStyle
+import com.jonathangunawan.smartcar.ui.theme.TelemetryValueStyle
 import com.jonathangunawan.smartcar.ui.theme.TextMuted
 import com.jonathangunawan.smartcar.ui.theme.TextPrimary
 import com.jonathangunawan.smartcar.ui.theme.TextSecondary
@@ -70,8 +74,8 @@ fun VoiceAiDock(
         border = BorderStroke(1.dp, HairlineBorder)
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = if (compact) 10.dp else 11.dp),
-            verticalArrangement = Arrangement.spacedBy(if (compact) 7.dp else 8.dp)
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -81,31 +85,38 @@ fun VoiceAiDock(
                 ActiveAiBadge(
                     aiMode = aiMode,
                     activeSource = activeAiSource,
-                    fallbackReason = fallbackReason
+                    fallbackReason = fallbackReason,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
                 )
 
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(BgRecessed)
+                        .border(1.dp, HairlineBorder, RoundedCornerShape(12.dp))
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     AiEngineMode.entries.forEach { mode ->
                         val selected = mode == aiMode
                         Surface(
                             onClick = { onSelectAiMode(mode) },
-                            color = if (selected) AccentPrimary else BgRecessed,
-                            shape = RoundedCornerShape(7.dp),
-                            border = BorderStroke(
-                                1.dp,
-                                if (selected) AccentPrimary else HairlineBorder
-                            )
+                            color = if (selected) SurfaceActive else Color.Transparent,
+                            shape = RoundedCornerShape(8.dp),
+                            border = if (selected) BorderStroke(1.dp, HairlineStrong) else null
                         ) {
                             Text(
                                 text = when (mode) {
-                                    AiEngineMode.AUTO -> "AUTO"
+                                    AiEngineMode.AUTO -> "Auto"
                                     AiEngineMode.LLM -> "LLM"
                                     AiEngineMode.ML -> "ML"
                                 },
                                 style = TelemetryLabelStyle,
-                                color = if (selected) AccentOnPrimary else TextSecondary,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
+                                color = if (selected) TextPrimary else TextMuted,
+                                fontSize = 11.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
@@ -126,21 +137,21 @@ fun VoiceAiDock(
                     .clip(RoundedCornerShape(8.dp))
                     .background(BgRecessed)
                     .border(1.dp, HairlineBorder, RoundedCornerShape(8.dp))
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
                     text = ">",
-                    style = TelemetryLabelStyle,
-                    color = AccentPrimary,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold
+                    style = TelemetryValueStyle,
+                    color = AccentInk,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
                 )
                 Text(
                     text = statusOutput,
                     color = if (fallbackReason != null) StatusWarning else TextSecondary,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
@@ -156,12 +167,12 @@ fun VoiceAiDock(
                     onClick = onToggleListen,
                     color = if (isListening) StopRed else AccentPrimary,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.size(46.dp)
+                    modifier = Modifier.size(44.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         MicCapsuleIcon(
-                            color = if (isListening) Color.White else AccentOnPrimary,
-                            size = 19.dp
+                            color = AccentOnPrimary,
+                            size = 18.dp
                         )
                     }
                 }
@@ -176,19 +187,19 @@ fun VoiceAiDock(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 13.dp),
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
                         contentAlignment = Alignment.CenterStart
                     ) {
                         if (commandText.isEmpty()) {
                             val hint = when {
                                 isListening && partialTranscript.isNotBlank() -> "\"$partialTranscript\""
-                                isListening -> "Mendengarkan suara..."
-                                requireWakeWord -> "Sebut \"Hei $botName...\""
-                                else -> "Bicara atau ketik perintah..."
+                                isListening -> "Mendengarkan suara"
+                                requireWakeWord -> "Sebut \"Hei $botName\""
+                                else -> "Bicara atau ketik perintah"
                             }
                             Text(
                                 text = hint,
-                                color = if (isListening) AccentPrimary else TextMuted,
+                                color = if (isListening) AccentInk else TextMuted,
                                 fontSize = 12.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -199,7 +210,7 @@ fun VoiceAiDock(
                             onValueChange = onCommandTextChange,
                             singleLine = true,
                             textStyle = TextStyle(color = TextPrimary, fontSize = 13.sp),
-                            cursorBrush = SolidColor(AccentPrimary),
+                            cursorBrush = SolidColor(AccentInk),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                             keyboardActions = KeyboardActions(onSend = { onSend() }),
                             modifier = Modifier.fillMaxWidth()
@@ -212,10 +223,10 @@ fun VoiceAiDock(
                     color = SurfaceElevated,
                     shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(1.dp, HairlineBorder),
-                    modifier = Modifier.size(46.dp)
+                    modifier = Modifier.size(44.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        SendCommandIcon(color = TextPrimary, size = 17.dp)
+                        SendCommandIcon(color = TextPrimary, size = 18.dp)
                     }
                 }
             }
@@ -227,27 +238,29 @@ fun VoiceAiDock(
 private fun ActiveAiBadge(
     aiMode: AiEngineMode,
     activeSource: ActiveAiSource,
-    fallbackReason: String?
+    fallbackReason: String?,
+    modifier: Modifier = Modifier
 ) {
     val dotColor = when (activeSource) {
         ActiveAiSource.AUTO_LLM, ActiveAiSource.LLM_ONLY -> StatusConnected
         ActiveAiSource.AUTO_ML_FALLBACK -> StatusWarning
-        ActiveAiSource.AUTO_TRYING_LLM, ActiveAiSource.ML_ONLY -> AccentPrimary
+        ActiveAiSource.AUTO_TRYING_LLM, ActiveAiSource.ML_ONLY -> AccentInk
         ActiveAiSource.IDLE -> TextMuted
     }
 
     val badgeLabel = when {
-        aiMode == AiEngineMode.AUTO && activeSource == ActiveAiSource.IDLE -> "AUTO · PRIORITAS LLM"
-        else -> activeSource.badgeText.uppercase()
+        aiMode == AiEngineMode.AUTO && activeSource == ActiveAiSource.IDLE -> "Auto · Prioritas LLM"
+        else -> activeSource.badgeText
     }
 
     Row(
+        modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(6.dp)
+                .size(8.dp)
                 .clip(CircleShape)
                 .background(dotColor)
         )
@@ -255,7 +268,7 @@ private fun ActiveAiBadge(
             text = badgeLabel,
             style = TelemetryLabelStyle,
             color = if (fallbackReason != null) StatusWarning else TextSecondary,
-            fontSize = 10.sp,
+            fontSize = 11.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

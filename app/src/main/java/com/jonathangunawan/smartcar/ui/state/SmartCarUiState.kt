@@ -19,7 +19,7 @@ data class SmartCarUiState(
     val isListening: Boolean = false,
     val partialTranscript: String = "",
     val commandText: String = "",
-    val lastResponse: String = "Tap mic atau ketik perintah...",
+    val lastResponse: String = "Tap mikrofon atau ketik perintah",
     val activeDriveLabel: String = "Idle",
     val speedSliderValue: Float = 220f,
     val isDraggingSpeed: Boolean = false,

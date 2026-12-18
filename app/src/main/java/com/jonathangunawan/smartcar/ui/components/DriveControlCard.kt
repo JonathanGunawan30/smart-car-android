@@ -51,14 +51,18 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jonathangunawan.smartcar.domain.model.MoveDirection
+import com.jonathangunawan.smartcar.ui.theme.AccentInk
 import com.jonathangunawan.smartcar.ui.theme.AccentOnPrimary
 import com.jonathangunawan.smartcar.ui.theme.AccentPrimary
 import com.jonathangunawan.smartcar.ui.theme.AccentSubtle
 import com.jonathangunawan.smartcar.ui.theme.BgRecessed
 import com.jonathangunawan.smartcar.ui.theme.HairlineBorder
+import com.jonathangunawan.smartcar.ui.theme.HairlineStrong
 import com.jonathangunawan.smartcar.ui.theme.StatusWarning
 import com.jonathangunawan.smartcar.ui.theme.StopRed
+import com.jonathangunawan.smartcar.ui.theme.StopRedInk
 import com.jonathangunawan.smartcar.ui.theme.StopRedPressed
+import com.jonathangunawan.smartcar.ui.theme.SurfaceActive
 import com.jonathangunawan.smartcar.ui.theme.SurfaceCard
 import com.jonathangunawan.smartcar.ui.theme.SurfaceElevated
 import com.jonathangunawan.smartcar.ui.theme.TelemetryLabelStyle
@@ -102,7 +106,7 @@ fun DriveControlDeck(
     onEmergencyStop: () -> Unit,
     compact: Boolean = false
 ) {
-    val padSize = if (compact) 196.dp else 222.dp
+    val padSize = if (compact) 188.dp else 200.dp
     val isMoving = activeDriveLabel != "Idle" && activeDriveLabel != "Stopped"
 
     Surface(
@@ -112,8 +116,8 @@ fun DriveControlDeck(
         border = BorderStroke(1.dp, HairlineBorder)
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = if (compact) 10.dp else 12.dp),
-            verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp)
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -121,32 +125,32 @@ fun DriveControlDeck(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "PILOT CONTROL",
+                    text = "Kendali manual",
                     style = TelemetryLabelStyle,
                     color = TextSecondary,
-                    fontSize = 10.sp
+                    fontSize = 11.sp
                 )
                 Surface(
                     color = if (isMoving) AccentSubtle else BgRecessed,
-                    shape = RoundedCornerShape(6.dp),
+                    shape = RoundedCornerShape(8.dp),
                     border = BorderStroke(
                         1.dp,
-                        if (isMoving) AccentPrimary.copy(alpha = 0.55f) else HairlineBorder
+                        if (isMoving) AccentInk.copy(alpha = 0.45f) else HairlineBorder
                     )
                 ) {
                     Text(
-                        text = activeDriveLabel.uppercase(),
+                        text = activeDriveLabel,
                         style = TelemetryLabelStyle,
-                        color = if (isMoving) AccentPrimary else TextMuted,
-                        fontSize = 10.sp,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        color = if (isMoving) AccentInk else TextMuted,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
             }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (swapControlSides) {
@@ -227,29 +231,32 @@ private fun ThrottleControlRail(
 
     Column(
         modifier = Modifier
-            .width(86.dp)
+            .width(88.dp)
             .height(padSize),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                SpeedGaugeIcon(color = AccentPrimary, size = 11.dp)
+                SpeedGaugeIcon(color = TextMuted, size = 16.dp)
                 Text(
                     text = "PWM",
                     style = TelemetryLabelStyle,
                     color = TextMuted,
-                    fontSize = 9.sp
+                    fontSize = 11.sp
                 )
             }
             Text(
                 text = "$currentPwm",
                 style = TelemetryValueStyle,
                 color = TextPrimary,
-                fontSize = 15.sp
+                fontSize = 16.sp
             )
         }
 
@@ -267,15 +274,15 @@ private fun ThrottleControlRail(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(vertical = 6.dp)
+                .padding(vertical = 8.dp)
         )
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             ThrottleChip(
-                label = "LO",
+                label = "Low",
                 active = currentPwm == slowPwm,
                 onClick = {
                     localSpeed = slowPwm.toFloat()
@@ -284,7 +291,7 @@ private fun ThrottleControlRail(
                 modifier = Modifier.weight(1f)
             )
             ThrottleChip(
-                label = "MD",
+                label = "Med",
                 active = currentPwm == mediumPwm,
                 onClick = {
                     localSpeed = mediumPwm.toFloat()
@@ -293,7 +300,7 @@ private fun ThrottleControlRail(
                 modifier = Modifier.weight(1f)
             )
             ThrottleChip(
-                label = "MX",
+                label = "Max",
                 active = currentPwm == fastPwm,
                 onClick = {
                     localSpeed = fastPwm.toFloat()
@@ -314,9 +321,9 @@ private fun ThrottleChip(
 ) {
     Surface(
         onClick = onClick,
-        color = if (active) AccentPrimary else BgRecessed,
-        shape = RoundedCornerShape(6.dp),
-        border = BorderStroke(1.dp, if (active) AccentPrimary else HairlineBorder),
+        color = if (active) SurfaceActive else BgRecessed,
+        shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(1.dp, if (active) HairlineStrong else HairlineBorder),
         modifier = modifier
     ) {
         Box(
@@ -326,9 +333,9 @@ private fun ThrottleChip(
             Text(
                 text = label,
                 style = TelemetryLabelStyle,
-                color = if (active) AccentOnPrimary else TextMuted,
-                fontSize = 9.sp,
-                fontWeight = FontWeight.Bold
+                color = if (active) AccentInk else TextMuted,
+                fontSize = 11.sp,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
             )
         }
     }
@@ -352,8 +359,8 @@ private fun RadialDPadPad(
     val currentOnEmergencyStop by rememberUpdatedState(onEmergencyStop)
 
     val outerRingBorder = when {
-        !isConnected -> StopRed.copy(alpha = 0.55f)
-        isWeakSignal -> StatusWarning.copy(alpha = 0.65f)
+        !isConnected -> StopRedInk.copy(alpha = 0.55f)
+        isWeakSignal -> StatusWarning.copy(alpha = 0.60f)
         else -> HairlineBorder
     }
 
@@ -422,11 +429,11 @@ private fun RadialDPadPad(
                 val cx = w / 2f
                 val cy = size.height / 2f
                 val outerR = w * 0.475f
-                val innerGapR = w * 0.215f
-                val stopR = w * 0.178f
-                val strokeStyle = Stroke(width = 1.2.dp.toPx(), join = StrokeJoin.Round)
+                val innerGapR = w * 0.225f
+                val stopR = w * 0.19f
+                val strokeStyle = Stroke(width = 1.dp.toPx(), join = StrokeJoin.Round)
                 val chevStroke = Stroke(
-                    width = 2.6.dp.toPx(),
+                    width = 2.dp.toPx(),
                     cap = StrokeCap.Round,
                     join = StrokeJoin.Round
                 )
@@ -509,11 +516,11 @@ private fun RadialDPadPad(
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             StopOctagonIcon(color = Color.White, size = 16.dp)
             Text(
-                text = "STOP",
+                text = "Stop",
                 style = TelemetryLabelStyle,
                 color = Color.White,
-                fontSize = 8.sp,
-                fontWeight = FontWeight.ExtraBold,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(top = 2.dp)
             )
         }
@@ -581,27 +588,33 @@ private fun VerticalThrottleFader(
                 val cx = w / 2f
                 val pad = 12.dp.toPx()
                 val trackH = (h - pad * 2f).coerceAtLeast(1f)
-                val trackW = 10.dp.toPx()
+                val trackW = 8.dp.toPx()
                 val trackRadius = CornerRadius(trackW / 2f, trackW / 2f)
                 val trackStroke = Stroke(width = 1.dp.toPx())
                 val tickStrokePx = 1.dp.toPx()
-                val capW = 34.dp.toPx()
+                val capW = 36.dp.toPx()
                 val capH = 16.dp.toPx()
-                val capRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx())
-                val capStroke = Stroke(width = 1.3.dp.toPx())
-                val notchStrokePx = 2.dp.toPx()
+                val capRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                val capStroke = Stroke(width = 1.dp.toPx())
+                val notchStrokePx = 1.5.dp.toPx()
                 val trackTopLeft = Offset(cx - trackW / 2f, pad)
                 val trackSize = Size(trackW, trackH)
-                val tickLeftX1 = cx - 18.dp.toPx()
+                val tickLeftX1 = cx - 20.dp.toPx()
                 val tickLeftX2 = cx - 10.dp.toPx()
                 val tickRightX1 = cx + 10.dp.toPx()
-                val tickRightX2 = cx + 18.dp.toPx()
+                val tickRightX2 = cx + 20.dp.toPx()
+                val minorLeftX1 = cx - 16.dp.toPx()
+                val minorRightX2 = cx + 16.dp.toPx()
 
                 onDrawBehind {
-                    for (i in 0..4) {
-                        val ty = pad + (trackH / 4f) * i
-                        drawLine(HairlineBorder, Offset(tickLeftX1, ty), Offset(tickLeftX2, ty), tickStrokePx)
-                        drawLine(HairlineBorder, Offset(tickRightX1, ty), Offset(tickRightX2, ty), tickStrokePx)
+                    for (i in 0..8) {
+                        val isMajor = i % 2 == 0
+                        val ty = pad + (trackH / 8f) * i
+                        val tickColor = if (isMajor) HairlineStrong else HairlineBorder
+                        val lx1 = if (isMajor) tickLeftX1 else minorLeftX1
+                        val rx2 = if (isMajor) tickRightX2 else minorRightX2
+                        drawLine(tickColor, Offset(lx1, ty), Offset(tickLeftX2, ty), tickStrokePx)
+                        drawLine(tickColor, Offset(tickRightX1, ty), Offset(rx2, ty), tickStrokePx)
                     }
 
                     drawRoundRect(BgRecessed, trackTopLeft, trackSize, trackRadius)
@@ -611,7 +624,7 @@ private fun VerticalThrottleFader(
                     val fillH = (pad + trackH) - thumbY
                     if (fillH > 0f) {
                         drawRoundRect(
-                            color = AccentPrimary,
+                            color = AccentInk,
                             topLeft = Offset(cx - trackW / 2f, thumbY),
                             size = Size(trackW, fillH),
                             cornerRadius = trackRadius
@@ -621,11 +634,11 @@ private fun VerticalThrottleFader(
                     val capTopLeft = Offset(cx - capW / 2f, thumbY - capH / 2f)
                     val capSize = Size(capW, capH)
                     drawRoundRect(SurfaceElevated, capTopLeft, capSize, capRadius)
-                    drawRoundRect(AccentPrimary, capTopLeft, capSize, capRadius, style = capStroke)
+                    drawRoundRect(HairlineStrong, capTopLeft, capSize, capRadius, style = capStroke)
                     drawLine(
-                        color = AccentPrimary,
-                        start = Offset(cx - capW * 0.28f, thumbY),
-                        end = Offset(cx + capW * 0.28f, thumbY),
+                        color = AccentInk,
+                        start = Offset(cx - capW * 0.25f, thumbY),
+                        end = Offset(cx + capW * 0.25f, thumbY),
                         strokeWidth = notchStrokePx,
                         cap = StrokeCap.Round
                     )
