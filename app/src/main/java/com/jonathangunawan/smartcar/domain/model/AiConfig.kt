@@ -91,8 +91,20 @@ data class AppSettings(
     val slowPwm: Int = DEFAULT_SLOW_PWM,
     val mediumPwm: Int = DEFAULT_MEDIUM_PWM,
     val fastPwm: Int = DEFAULT_FAST_PWM,
-    val maxActionDurationMs: Int = DEFAULT_MAX_DURATION_MS
+    val maxActionDurationMs: Int = DEFAULT_MAX_DURATION_MS,
+    val whatsappAlertEnabled: Boolean = false,
+    val twilioAccountSid: String = "",
+    val twilioAuthToken: String = "",
+    val twilioFromNumber: String = DEFAULT_TWILIO_SANDBOX_FROM,
+    val twilioToNumber: String = "",
+    val twilioContentSid: String = ""
 ) {
+    val isTwilioConfigured: Boolean
+        get() = twilioAccountSid.isNotBlank() &&
+            twilioAuthToken.isNotBlank() &&
+            twilioFromNumber.isNotBlank() &&
+            twilioToNumber.isNotBlank()
+
     fun normalized(): AppSettings = copy(
         wemosUrl = wemosUrl.trim(),
         botName = botName.trim().ifEmpty { "smart car" },
@@ -105,7 +117,12 @@ data class AppSettings(
         slowPwm = slowPwm.coerceIn(100, 255),
         mediumPwm = mediumPwm.coerceIn(100, 255),
         fastPwm = fastPwm.coerceIn(100, 255),
-        maxActionDurationMs = maxActionDurationMs.coerceIn(1_000, 60_000)
+        maxActionDurationMs = maxActionDurationMs.coerceIn(1_000, 60_000),
+        twilioAccountSid = twilioAccountSid.trim(),
+        twilioAuthToken = twilioAuthToken.trim(),
+        twilioFromNumber = twilioFromNumber.trim().ifEmpty { DEFAULT_TWILIO_SANDBOX_FROM },
+        twilioToNumber = twilioToNumber.trim(),
+        twilioContentSid = twilioContentSid.trim()
     )
 
     companion object {
@@ -116,5 +133,6 @@ data class AppSettings(
         const val DEFAULT_MEDIUM_PWM = 180
         const val DEFAULT_FAST_PWM = 255
         const val DEFAULT_MAX_DURATION_MS = 30_000
+        const val DEFAULT_TWILIO_SANDBOX_FROM = "whatsapp:+14155238886"
     }
 }

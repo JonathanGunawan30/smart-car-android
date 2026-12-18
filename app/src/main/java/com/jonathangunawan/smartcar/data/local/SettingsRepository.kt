@@ -43,6 +43,12 @@ class DataStoreSettingsRepository(
         val MEDIUM_PWM = intPreferencesKey("medium_pwm")
         val FAST_PWM = intPreferencesKey("fast_pwm")
         val MAX_ACTION_DUR_MS = intPreferencesKey("max_action_dur_ms")
+        val WHATSAPP_ALERT_ENABLED = booleanPreferencesKey("whatsapp_alert_enabled")
+        val TWILIO_ACCOUNT_SID = stringPreferencesKey("twilio_account_sid")
+        val TWILIO_AUTH_TOKEN = stringPreferencesKey("twilio_auth_token")
+        val TWILIO_FROM_NUMBER = stringPreferencesKey("twilio_from_number")
+        val TWILIO_TO_NUMBER = stringPreferencesKey("twilio_to_number")
+        val TWILIO_CONTENT_SID = stringPreferencesKey("twilio_content_sid")
     }
 
     override val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
@@ -66,7 +72,14 @@ class DataStoreSettingsRepository(
             slowPwm = prefs[Keys.SLOW_PWM] ?: defaultSettings.slowPwm,
             mediumPwm = prefs[Keys.MEDIUM_PWM] ?: defaultSettings.mediumPwm,
             fastPwm = prefs[Keys.FAST_PWM] ?: defaultSettings.fastPwm,
-            maxActionDurationMs = prefs[Keys.MAX_ACTION_DUR_MS] ?: defaultSettings.maxActionDurationMs
+            maxActionDurationMs = prefs[Keys.MAX_ACTION_DUR_MS] ?: defaultSettings.maxActionDurationMs,
+            whatsappAlertEnabled = prefs[Keys.WHATSAPP_ALERT_ENABLED]
+                ?: defaultSettings.whatsappAlertEnabled,
+            twilioAccountSid = prefs[Keys.TWILIO_ACCOUNT_SID] ?: defaultSettings.twilioAccountSid,
+            twilioAuthToken = prefs[Keys.TWILIO_AUTH_TOKEN] ?: defaultSettings.twilioAuthToken,
+            twilioFromNumber = prefs[Keys.TWILIO_FROM_NUMBER] ?: defaultSettings.twilioFromNumber,
+            twilioToNumber = prefs[Keys.TWILIO_TO_NUMBER] ?: defaultSettings.twilioToNumber,
+            twilioContentSid = prefs[Keys.TWILIO_CONTENT_SID] ?: defaultSettings.twilioContentSid
         ).normalized()
     }
 
@@ -91,6 +104,12 @@ class DataStoreSettingsRepository(
             prefs[Keys.MEDIUM_PWM] = clean.mediumPwm
             prefs[Keys.FAST_PWM] = clean.fastPwm
             prefs[Keys.MAX_ACTION_DUR_MS] = clean.maxActionDurationMs
+            prefs[Keys.WHATSAPP_ALERT_ENABLED] = clean.whatsappAlertEnabled
+            prefs[Keys.TWILIO_ACCOUNT_SID] = clean.twilioAccountSid
+            prefs[Keys.TWILIO_AUTH_TOKEN] = clean.twilioAuthToken
+            prefs[Keys.TWILIO_FROM_NUMBER] = clean.twilioFromNumber
+            prefs[Keys.TWILIO_TO_NUMBER] = clean.twilioToNumber
+            prefs[Keys.TWILIO_CONTENT_SID] = clean.twilioContentSid
         }
     }
 }
