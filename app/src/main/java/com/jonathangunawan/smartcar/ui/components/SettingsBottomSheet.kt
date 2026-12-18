@@ -67,12 +67,15 @@ import com.jonathangunawan.smartcar.domain.model.AlertOutboxRecord
 import com.jonathangunawan.smartcar.domain.model.AlertOutboxStats
 import com.jonathangunawan.smartcar.domain.model.AppSettings
 import com.jonathangunawan.smartcar.domain.model.LlmProviderPreset
+import com.jonathangunawan.smartcar.ui.theme.AccentInk
 import com.jonathangunawan.smartcar.ui.theme.AccentOnPrimary
 import com.jonathangunawan.smartcar.ui.theme.AccentPrimary
 import com.jonathangunawan.smartcar.ui.theme.BgRecessed
 import com.jonathangunawan.smartcar.ui.theme.HairlineBorder
+import com.jonathangunawan.smartcar.ui.theme.HairlineStrong
 import com.jonathangunawan.smartcar.ui.theme.StatusConnected
 import com.jonathangunawan.smartcar.ui.theme.StatusWarning
+import com.jonathangunawan.smartcar.ui.theme.SurfaceActive
 import com.jonathangunawan.smartcar.ui.theme.SurfaceCard
 import com.jonathangunawan.smartcar.ui.theme.SurfaceElevated
 import com.jonathangunawan.smartcar.ui.theme.TelemetryLabelStyle
@@ -168,18 +171,18 @@ fun SettingsSheetContent(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 4.dp),
+                .padding(horizontal = 20.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             SheetTabButton(
-                label = "PENGATURAN",
+                label = "Pengaturan",
                 selected = activeTab == SheetTab.SETTINGS,
                 hasPendingDot = false,
                 onClick = { activeTab = SheetTab.SETTINGS },
                 modifier = Modifier.weight(1f)
             )
             SheetTabButton(
-                label = "OUTBOX (${outboxRecords.size})",
+                label = "Outbox (${outboxRecords.size})",
                 selected = activeTab == SheetTab.OUTBOX,
                 hasPendingDot = outboxStats.activeQueueCount > 0,
                 onClick = { activeTab = SheetTab.OUTBOX },
@@ -235,22 +238,12 @@ fun SettingsSheetContent(
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 28.dp),
-                    verticalArrangement = Arrangement.spacedBy(11.dp)
+                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 28.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    item(key = "header") {
-                        Text(
-                            text = "PENGATURAN SISTEM",
-                            style = TelemetryLabelStyle,
-                            color = AccentPrimary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
         item(key = "wemos") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SectionHeader("KONEKSI WEMOS & KONTROL")
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                SectionHeader("Koneksi Wemos & kontrol")
 
                 CompactInputField(
                     label = "Alamat Wemos",
@@ -273,13 +266,13 @@ fun SettingsSheetContent(
                 }
 
                 SettingsToggleRow(
-                    title = "Balik Arah Belok (Kiri ↔ Kanan)",
+                    title = "Balik arah belok (kiri ↔ kanan)",
                     checked = draft.invertSteering,
                     onCheckedChange = { updateAndPersistLive(draft.copy(invertSteering = it)) }
                 )
 
                 SettingsToggleRow(
-                    title = "Tukar Posisi Pad & Throttle",
+                    title = "Tukar posisi pad & throttle",
                     checked = draft.swapControlSides,
                     onCheckedChange = { updateAndPersistLive(draft.copy(swapControlSides = it)) }
                 )
@@ -289,24 +282,24 @@ fun SettingsSheetContent(
         }
 
         item(key = "voice") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SectionHeader("VOICE & TTS")
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                SectionHeader("Suara & TTS")
 
                 CompactInputField(
-                    label = "Nama Bot",
+                    label = "Nama bot",
                     value = draft.botName,
                     placeholder = "smart car",
                     onValueChange = { draft = draft.copy(botName = it) }
                 )
 
                 SettingsToggleRow(
-                    title = "Wajibkan Wake Word (\"Hei ${draft.botName.ifBlank { "smart car" }}\")",
+                    title = "Wajibkan wake word (\"Hei ${draft.botName.ifBlank { "smart car" }}\")",
                     checked = draft.requireWakeWord,
                     onCheckedChange = { updateAndPersistLive(draft.copy(requireWakeWord = it)) }
                 )
 
                 SettingsToggleRow(
-                    title = "Suara Balasan (TTS)",
+                    title = "Suara balasan (TTS)",
                     checked = draft.ttsEnabled,
                     onCheckedChange = { updateAndPersistLive(draft.copy(ttsEnabled = it)) }
                 )
@@ -316,8 +309,8 @@ fun SettingsSheetContent(
         }
 
         item(key = "router") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SectionHeader("LLM ROUTER PROVIDER")
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                SectionHeader("Provider LLM router")
 
                 Row(
                     modifier = Modifier
@@ -384,12 +377,13 @@ fun SettingsSheetContent(
                     trailingAction = {
                         TextButton(
                             onClick = { showApiKey = !showApiKey },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                         ) {
                             Text(
                                 text = if (showApiKey) "Tutup" else "Lihat",
-                                color = AccentPrimary,
-                                fontSize = 11.sp
+                                color = AccentInk,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
                             )
                         }
                     }
@@ -401,11 +395,11 @@ fun SettingsSheetContent(
 
         item(key = "whatsapp_twilio") {
             Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
-                SectionHeader("WHATSAPP ALERT (TWILIO)")
+                SectionHeader("Alert WhatsApp (Twilio)")
                 Spacer(modifier = Modifier.height(8.dp))
 
                 SettingsToggleRow(
-                    title = "Kirim Error ke WhatsApp",
+                    title = "Kirim error ke WhatsApp",
                     checked = draft.whatsappAlertEnabled,
                     onCheckedChange = { updateAndPersistLive(draft.copy(whatsappAlertEnabled = it)) }
                 )
@@ -427,12 +421,13 @@ fun SettingsSheetContent(
                         trailingAction = {
                             TextButton(
                                 onClick = { showTwilioToken = !showTwilioToken },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                             ) {
                                 Text(
                                     text = if (showTwilioToken) "Tutup" else "Lihat",
-                                    color = AccentPrimary,
-                                    fontSize = 11.sp
+                                    color = AccentInk,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium
                                 )
                             }
                         }
@@ -476,33 +471,34 @@ fun SettingsSheetContent(
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         color = BgRecessed,
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(1.dp, HairlineBorder)
                     ) {
                         Column(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
                                 text = if (outboxStats.activeQueueCount > 0) {
-                                    "Outbox: ${outboxStats.activeQueueCount} Antrean (Retry maks 60 dtk) · ${outboxStats.sentCount} Terkirim"
+                                    "Outbox: ${outboxStats.activeQueueCount} antrean (retry maks 60 dtk) · ${outboxStats.sentCount} terkirim"
                                 } else {
-                                    "Outbox: ${outboxStats.sentCount} Terkirim"
+                                    "Outbox: ${outboxStats.sentCount} terkirim"
                                 },
-                                style = TelemetryLabelStyle,
+                                style = TelemetryValueStyle,
                                 color = when {
                                     outboxStats.activeQueueCount > 0 -> StatusWarning
                                     outboxStats.sentCount > 0 -> StatusConnected
                                     else -> TextSecondary
                                 },
-                                fontSize = 10.sp
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium
                             )
                             val detailMsg = twilioTestStatus ?: outboxStats.lastError
                             if (!detailMsg.isNullOrBlank()) {
                                 Text(
                                     text = detailMsg,
                                     color = TextSecondary,
-                                    fontSize = 11.sp
+                                    fontSize = 12.sp
                                 )
                             }
                         }
@@ -516,7 +512,7 @@ fun SettingsSheetContent(
                     ) {
                         if (draft.whatsappAlertEnabled) {
                             QuickPresetChip(
-                                label = "Tes Kirim WA",
+                                label = "Tes kirim WA",
                                 selected = true,
                                 onClick = {
                                     val normalized = buildNormalizedDraft()
@@ -532,7 +528,7 @@ fun SettingsSheetContent(
                         )
                         if (outboxStats.activeQueueCount > 0 || outboxStats.deadLetterCount > 0) {
                             QuickPresetChip(
-                                label = "Kirim Ulang Antrean",
+                                label = "Kirim ulang antrean",
                                 selected = false,
                                 onClick = onRetryOutboxAlerts
                             )
@@ -540,7 +536,7 @@ fun SettingsSheetContent(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(12.dp))
                 HorizontalDivider(thickness = 1.dp, color = HairlineBorder)
             }
         }
@@ -548,7 +544,7 @@ fun SettingsSheetContent(
         item(key = "advanced") {
             Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
                 SettingsToggleRow(
-                    title = "Kalibrasi Fisik (Advanced)",
+                    title = "Kalibrasi fisik (lanjutan)",
                     checked = draft.advancedCalibrationEnabled,
                     onCheckedChange = { updateAndPersistLive(draft.copy(advancedCalibrationEnabled = it)) }
                 )
@@ -589,7 +585,7 @@ fun SettingsSheetContent(
                             modifier = Modifier.weight(1f)
                         )
                         CompactInputField(
-                            label = "Maks Durasi (ms)",
+                            label = "Maks durasi (ms)",
                             value = maxDurText,
                             placeholder = "30000",
                             keyboardType = KeyboardType.Number,
@@ -603,7 +599,7 @@ fun SettingsSheetContent(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         CompactInputField(
-                            label = "PWM Pelan",
+                            label = "PWM pelan",
                             value = slowPwmText,
                             placeholder = "120",
                             keyboardType = KeyboardType.Number,
@@ -611,7 +607,7 @@ fun SettingsSheetContent(
                             modifier = Modifier.weight(1f)
                         )
                         CompactInputField(
-                            label = "PWM Sedang",
+                            label = "PWM sedang",
                             value = mediumPwmText,
                             placeholder = "180",
                             keyboardType = KeyboardType.Number,
@@ -619,7 +615,7 @@ fun SettingsSheetContent(
                             modifier = Modifier.weight(1f)
                         )
                         CompactInputField(
-                            label = "PWM Cepat",
+                            label = "PWM cepat",
                             value = fastPwmText,
                             placeholder = "255",
                             keyboardType = KeyboardType.Number,
@@ -634,9 +630,10 @@ fun SettingsSheetContent(
                     ) {
                         TextButton(onClick = { resetCalibrationToDefaults() }) {
                             Text(
-                                text = "Reset Kalibrasi Default",
-                                color = AccentPrimary,
-                                fontSize = 12.sp
+                                text = "Reset kalibrasi default",
+                                color = AccentInk,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
                             )
                         }
                     }
@@ -652,11 +649,15 @@ fun SettingsSheetContent(
                         containerColor = AccentPrimary,
                         contentColor = AccentOnPrimary
                     ),
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(vertical = 13.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(vertical = 12.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(text = "SIMPAN & TUTUP", fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp)
+                    Text(
+                        text = "Simpan pengaturan",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
         }
@@ -685,14 +686,14 @@ private fun SmoothExpandSection(
             animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)
         )
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            content()
-        }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        content()
+    }
     }
 }
 
@@ -706,17 +707,17 @@ private fun SheetTabButton(
 ) {
     val animSpec = tween<androidx.compose.ui.graphics.Color>(durationMillis = 320, easing = FastOutSlowInEasing)
     val bgColor by animateColorAsState(
-        targetValue = if (selected) AccentPrimary else SurfaceElevated,
+        targetValue = if (selected) SurfaceActive else BgRecessed,
         animationSpec = animSpec,
         label = "tab_bg"
     )
     val borderColor by animateColorAsState(
-        targetValue = if (selected) AccentPrimary else HairlineBorder,
+        targetValue = if (selected) HairlineStrong else HairlineBorder,
         animationSpec = animSpec,
         label = "tab_border"
     )
     val textColor by animateColorAsState(
-        targetValue = if (selected) AccentOnPrimary else TextSecondary,
+        targetValue = if (selected) TextPrimary else TextMuted,
         animationSpec = animSpec,
         label = "tab_text"
     )
@@ -725,29 +726,29 @@ private fun SheetTabButton(
         onClick = onClick,
         modifier = modifier,
         color = bgColor,
-        shape = RoundedCornerShape(9.dp),
+        shape = RoundedCornerShape(8.dp),
         border = BorderStroke(1.dp, borderColor)
     ) {
         Row(
-            modifier = Modifier.padding(vertical = 9.dp, horizontal = 10.dp),
+            modifier = Modifier.padding(vertical = 8.dp, horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
             if (hasPendingDot) {
                 Box(
                     modifier = Modifier
-                        .size(7.dp)
+                        .size(8.dp)
                         .clip(CircleShape)
-                        .background(if (selected) AccentOnPrimary else StatusWarning)
+                        .background(StatusWarning)
                 )
-                Spacer(modifier = Modifier.size(6.dp))
+                Spacer(modifier = Modifier.size(8.dp))
             }
             Text(
                 text = label,
                 style = TelemetryLabelStyle,
                 color = textColor,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
             )
         }
     }
@@ -785,11 +786,11 @@ private fun OutboxInspectorColumn(
 
     val schedulerBanner = when {
         outboxStats.activeQueueCount > 0 ->
-            "SCHEDULER AKTIF · ${outboxStats.activeQueueCount} nyangkut di Outbox (Retry maks 60 dtk)"
+            "Scheduler aktif · ${outboxStats.activeQueueCount} antrean (retry maks 60 dtk)"
         outboxStats.sentCount > 0 ->
-            "SCHEDULER STANDBY · Semua pesan sukses terkirim (${outboxStats.sentCount})"
+            "Scheduler standby · Semua pesan terkirim (${outboxStats.sentCount})"
         else ->
-            "OUTBOX KOSONG · Belum ada pesan alert error"
+            "Outbox kosong · Belum ada alert error"
     }
     val schedulerColor = when {
         outboxStats.activeQueueCount > 0 -> StatusWarning
@@ -801,15 +802,15 @@ private fun OutboxInspectorColumn(
 
     LazyColumn(
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item(key = "scheduler_summary") {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                color = SurfaceCard,
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, schedulerColor.copy(alpha = 0.45f))
+                color = SurfaceElevated,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, schedulerColor.copy(alpha = 0.40f))
             ) {
                 Column(
                     modifier = Modifier.padding(12.dp),
@@ -817,17 +818,17 @@ private fun OutboxInspectorColumn(
                 ) {
                     Text(
                         text = schedulerBanner,
-                        style = TelemetryLabelStyle,
+                        style = TelemetryValueStyle,
                         color = schedulerColor,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
                     )
 
                     if (!twilioTestStatus.isNullOrBlank()) {
                         Text(
                             text = twilioTestStatus,
                             color = TextPrimary,
-                            fontSize = 11.sp
+                            fontSize = 12.sp
                         )
                     }
 
@@ -837,28 +838,28 @@ private fun OutboxInspectorColumn(
                     ) {
                         if (canSendTest) {
                             QuickPresetChip(
-                                label = "Tes Kirim WA",
+                                label = "Tes kirim WA",
                                 selected = true,
                                 onClick = onSendTest
                             )
                         }
                         if (outboxStats.activeQueueCount > 0) {
                             QuickPresetChip(
-                                label = "Kirim Ulang Sekarang",
+                                label = "Kirim ulang sekarang",
                                 selected = false,
                                 onClick = onRetryAll
                             )
                         }
                         if (outboxStats.sentCount > 0) {
                             QuickPresetChip(
-                                label = "Bersihkan Sukses",
+                                label = "Bersihkan sukses",
                                 selected = false,
                                 onClick = onClearSent
                             )
                         }
                         if (outboxRecords.isNotEmpty()) {
                             QuickPresetChip(
-                                label = "Hapus Semua",
+                                label = "Hapus semua",
                                 selected = false,
                                 onClick = onClearAll
                             )
@@ -890,11 +891,11 @@ private fun OutboxInspectorColumn(
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     color = BgRecessed,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(1.dp, HairlineBorder)
                 ) {
                     Text(
-                        text = "Tidak ada pesan pada kategori ini.",
+                        text = "Tidak ada pesan pada kategori ini",
                         color = TextMuted,
                         fontSize = 12.sp,
                         modifier = Modifier.padding(16.dp)
@@ -932,12 +933,12 @@ private fun OutboxRecordCard(
     val statusColor = when {
         isSent -> StatusConnected
         isRetrying -> StatusWarning
-        else -> AccentPrimary
+        else -> AccentInk
     }
     val statusBadge = when {
-        isSent -> "SUKSES TERKIRIM"
-        isRetrying -> "SCHEDULER RETRY · KE-${record.attemptCount + 1}"
-        else -> "MENUNGGU DIKIRIM"
+        isSent -> "Terkirim"
+        isRetrying -> "Retry ke-${record.attemptCount + 1}"
+        else -> "Menunggu"
     }
 
     val schedulerNote = when {
@@ -948,7 +949,7 @@ private fun OutboxRecordCard(
             if (secLeft > 0L) {
                 "Nyangkut di Outbox · Scheduler aktif, coba lagi dalam ${secLeft} dtk"
             } else {
-                "Nyangkut di Outbox · Scheduler menunggu koneksi / mengirim..."
+                "Nyangkut di Outbox · Scheduler menunggu koneksi"
             }
         }
         else -> "Di Outbox · Menunggu pengiriman pertama"
@@ -957,12 +958,12 @@ private fun OutboxRecordCard(
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = BgRecessed,
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, if (isSent) HairlineBorder else statusColor.copy(alpha = 0.55f))
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, if (isSent) HairlineBorder else statusColor.copy(alpha = 0.45f))
     ) {
         Column(
-            modifier = Modifier.padding(11.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -970,17 +971,17 @@ private fun OutboxRecordCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
-                    color = statusColor.copy(alpha = 0.16f),
-                    shape = RoundedCornerShape(5.dp),
-                    border = BorderStroke(1.dp, statusColor.copy(alpha = 0.45f))
+                    color = statusColor.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, statusColor.copy(alpha = 0.40f))
                 ) {
                     Text(
                         text = statusBadge,
-                        style = TelemetryLabelStyle,
+                        style = TelemetryValueStyle,
                         color = statusColor,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
 
@@ -988,14 +989,15 @@ private fun OutboxRecordCard(
                     text = timeFormatter.format(Date(record.createdAtMs)),
                     style = TelemetryValueStyle,
                     color = TextMuted,
-                    fontSize = 10.sp
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Normal
                 )
             }
 
             Text(
                 text = record.title,
                 color = TextPrimary,
-                fontSize = 12.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold
             )
 
@@ -1003,14 +1005,15 @@ private fun OutboxRecordCard(
                 Text(
                     text = record.body,
                     color = TextSecondary,
-                    fontSize = 11.sp
+                    fontSize = 12.sp
                 )
             }
 
             Text(
                 text = schedulerNote,
+                style = TelemetryValueStyle,
                 color = statusColor,
-                fontSize = 10.sp,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.Medium
             )
 
@@ -1018,7 +1021,7 @@ private fun OutboxRecordCard(
                 Text(
                     text = "Error terakhir: ${record.lastError}",
                     color = TextMuted,
-                    fontSize = 10.sp
+                    fontSize = 11.sp
                 )
             }
         }
@@ -1030,8 +1033,9 @@ private fun SectionHeader(title: String) {
     Text(
         text = title,
         style = TelemetryLabelStyle,
-        color = AccentPrimary,
-        fontSize = 11.sp
+        color = TextSecondary,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.SemiBold
     )
 }
 
@@ -1043,16 +1047,16 @@ private fun QuickPresetChip(
 ) {
     Surface(
         onClick = onClick,
-        color = if (selected) AccentPrimary else SurfaceElevated,
+        color = if (selected) SurfaceActive else SurfaceElevated,
         shape = RoundedCornerShape(8.dp),
-        border = BorderStroke(1.dp, if (selected) AccentPrimary else HairlineBorder)
+        border = BorderStroke(1.dp, if (selected) HairlineStrong else HairlineBorder)
     ) {
         Text(
             text = label,
-            color = if (selected) AccentOnPrimary else TextSecondary,
-            fontSize = 11.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+            color = if (selected) AccentInk else TextSecondary,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
         )
     }
 }
@@ -1110,18 +1114,18 @@ private fun CompactInputField(
         Text(
             text = label,
             color = TextSecondary,
-            fontSize = 11.sp,
+            fontSize = 12.sp,
             fontWeight = FontWeight.Medium
         )
         Surface(
             color = BgRecessed,
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(8.dp),
             border = BorderStroke(1.dp, HairlineBorder)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(modifier = Modifier.weight(1f)) {
@@ -1138,7 +1142,7 @@ private fun CompactInputField(
                         onValueChange = onValueChange,
                         singleLine = true,
                         textStyle = TextStyle(color = TextPrimary, fontSize = 13.sp),
-                        cursorBrush = SolidColor(AccentPrimary),
+                        cursorBrush = SolidColor(AccentInk),
                         keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
                         visualTransformation = if (isPassword) {
                             PasswordVisualTransformation()
