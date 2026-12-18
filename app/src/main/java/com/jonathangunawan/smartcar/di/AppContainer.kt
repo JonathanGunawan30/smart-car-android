@@ -1,17 +1,23 @@
 package com.jonathangunawan.smartcar.di
 
 import android.content.Context
+import com.jonathangunawan.smartcar.data.local.AlertOutboxStore
 import com.jonathangunawan.smartcar.data.local.DataStoreSettingsRepository
 import com.jonathangunawan.smartcar.data.local.OfflineCommandProcessor
 import com.jonathangunawan.smartcar.data.local.SettingsRepository
+import com.jonathangunawan.smartcar.data.local.SqliteAlertOutboxStore
 import com.jonathangunawan.smartcar.data.local.TfliteIntentClassifier
 import com.jonathangunawan.smartcar.data.remote.LlmRouterClient
+import com.jonathangunawan.smartcar.data.remote.TwilioWhatsAppClient
 import com.jonathangunawan.smartcar.data.remote.WemosApiClient
 import com.jonathangunawan.smartcar.data.remote.WemosWebSocketClient
+import com.jonathangunawan.smartcar.data.repository.AlertDeliveryCoordinator
 import com.jonathangunawan.smartcar.data.repository.CommandInterpreter
 import com.jonathangunawan.smartcar.data.repository.SmartCarRepository
+import com.jonathangunawan.smartcar.platform.AlertOutboxWorker
 import com.jonathangunawan.smartcar.platform.NetworkSignalMonitor
 import com.jonathangunawan.smartcar.platform.VoiceFeedbackManager
+import kotlinx.coroutines.flow.first
 import okhttp3.OkHttpClient
 import java.net.InetAddress
 import java.net.Socket
@@ -83,6 +89,25 @@ class AppContainer(context: Context) {
 
     val voiceFeedbackManager: VoiceFeedbackManager by lazy {
         VoiceFeedbackManager(appContext)
+    }
+
+    val twilioWhatsAppClient: TwilioWhatsAppClient by lazy {
+        TwilioWhatsAppClient()
+    }
+
+    val alertOutboxStore: AlertOutboxStore by lazy {
+        SqliteAlertOutboxStore(appContext)
+    }
+
+    val alertDeliveryCoordinator: AlertDeliveryCoordinator by lazy {
+        AlertDeliveryCoordinator(
+            outboxStore = alertOutboxStore,
+            twilioClient = twilioWhatsAppClient,
+            settingsProvider = { settingsRepository.settingsFlow.first() },
+            scheduleBackgroundFlush = { delayMs, _ ->
+                AlertOutboxWorker.scheduleFlush(appContext, delayMs = delayMs)
+            }
+        )
     }
 }
 
