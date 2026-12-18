@@ -1,6 +1,20 @@
 package com.jonathangunawan.smartcar.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,9 +24,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -26,13 +44,16 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -41,26 +62,53 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jonathangunawan.smartcar.domain.model.AlertDeliveryStatus
+import com.jonathangunawan.smartcar.domain.model.AlertOutboxRecord
+import com.jonathangunawan.smartcar.domain.model.AlertOutboxStats
 import com.jonathangunawan.smartcar.domain.model.AppSettings
 import com.jonathangunawan.smartcar.domain.model.LlmProviderPreset
 import com.jonathangunawan.smartcar.ui.theme.AccentOnPrimary
 import com.jonathangunawan.smartcar.ui.theme.AccentPrimary
 import com.jonathangunawan.smartcar.ui.theme.BgRecessed
 import com.jonathangunawan.smartcar.ui.theme.HairlineBorder
+import com.jonathangunawan.smartcar.ui.theme.StatusConnected
+import com.jonathangunawan.smartcar.ui.theme.StatusWarning
+import com.jonathangunawan.smartcar.ui.theme.SurfaceCard
 import com.jonathangunawan.smartcar.ui.theme.SurfaceElevated
 import com.jonathangunawan.smartcar.ui.theme.TelemetryLabelStyle
+import com.jonathangunawan.smartcar.ui.theme.TelemetryValueStyle
 import com.jonathangunawan.smartcar.ui.theme.TextMuted
 import com.jonathangunawan.smartcar.ui.theme.TextPrimary
 import com.jonathangunawan.smartcar.ui.theme.TextSecondary
+import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private enum class SheetTab { SETTINGS, OUTBOX }
+private enum class OutboxFilter(val label: String) {
+    ALL("Semua"),
+    QUEUED("Di Outbox"),
+    SENT("Sukses")
+}
 
 @Composable
 fun SettingsSheetContent(
     currentSettings: AppSettings,
+    outboxStats: AlertOutboxStats = AlertOutboxStats(),
+    outboxRecords: List<AlertOutboxRecord> = emptyList(),
+    twilioTestStatus: String? = null,
     onLiveUpdate: (AppSettings) -> Unit,
+    onSendTestWhatsApp: (AppSettings) -> Unit = {},
+    onRetryOutboxAlerts: () -> Unit = {},
+    onClearSentOutbox: () -> Unit = {},
+    onClearAllOutbox: () -> Unit = {},
     onSaveAndClose: (AppSettings) -> Unit
 ) {
+    var activeTab by remember { mutableStateOf(SheetTab.SETTINGS) }
     var draft by remember { mutableStateOf(currentSettings) }
     var showApiKey by remember { mutableStateOf(false) }
+    var showTwilioToken by remember { mutableStateOf(false) }
 
     var msPerMeterText by remember { mutableStateOf(currentSettings.msPerMeter.toString()) }
     var msPerCmText by remember { mutableStateOf(currentSettings.msPerCm.toString()) }
@@ -116,20 +164,89 @@ fun SettingsSheetContent(
         }
     }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(11.dp)
-    ) {
-        item(key = "header") {
-            Text(
-                text = "PENGATURAN SISTEM",
-                style = TelemetryLabelStyle,
-                color = AccentPrimary,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            SheetTabButton(
+                label = "PENGATURAN",
+                selected = activeTab == SheetTab.SETTINGS,
+                hasPendingDot = false,
+                onClick = { activeTab = SheetTab.SETTINGS },
+                modifier = Modifier.weight(1f)
+            )
+            SheetTabButton(
+                label = "OUTBOX (${outboxRecords.size})",
+                selected = activeTab == SheetTab.OUTBOX,
+                hasPendingDot = outboxStats.activeQueueCount > 0,
+                onClick = { activeTab = SheetTab.OUTBOX },
+                modifier = Modifier.weight(1f)
             )
         }
+
+        AnimatedContent(
+            targetState = activeTab,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 340.dp),
+            transitionSpec = {
+                val movingToOutbox = targetState == SheetTab.OUTBOX
+                val slideSpec = tween<androidx.compose.ui.unit.IntOffset>(
+                    durationMillis = 420,
+                    easing = FastOutSlowInEasing
+                )
+                val enterFade = tween<Float>(durationMillis = 360, easing = FastOutSlowInEasing)
+                val exitFade = tween<Float>(durationMillis = 280, easing = FastOutSlowInEasing)
+
+                val enter = slideInHorizontally(animationSpec = slideSpec) { width ->
+                    if (movingToOutbox) width else -width
+                } + fadeIn(animationSpec = enterFade)
+
+                val exit = slideOutHorizontally(animationSpec = slideSpec) { width ->
+                    if (movingToOutbox) -width / 2 else width / 2
+                } + fadeOut(animationSpec = exitFade)
+
+                (enter togetherWith exit).using(
+                    SizeTransform(clip = true) { _, _ ->
+                        tween(durationMillis = 400, easing = FastOutSlowInEasing)
+                    }
+                )
+            },
+            label = "settings_outbox_tab_transition"
+        ) { currentTab ->
+            if (currentTab == SheetTab.OUTBOX) {
+                OutboxInspectorColumn(
+                    outboxStats = outboxStats,
+                    outboxRecords = outboxRecords,
+                    twilioTestStatus = twilioTestStatus,
+                    canSendTest = draft.isTwilioConfigured,
+                    onSendTest = {
+                        val normalized = buildNormalizedDraft()
+                        draft = normalized
+                        onSendTestWhatsApp(normalized)
+                    },
+                    onRetryAll = onRetryOutboxAlerts,
+                    onClearSent = onClearSentOutbox,
+                    onClearAll = onClearAllOutbox
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 28.dp),
+                    verticalArrangement = Arrangement.spacedBy(11.dp)
+                ) {
+                    item(key = "header") {
+                        Text(
+                            text = "PENGATURAN SISTEM",
+                            style = TelemetryLabelStyle,
+                            color = AccentPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
 
         item(key = "wemos") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -282,15 +399,161 @@ fun SettingsSheetContent(
             }
         }
 
+        item(key = "whatsapp_twilio") {
+            Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                SectionHeader("WHATSAPP ALERT (TWILIO)")
+                Spacer(modifier = Modifier.height(8.dp))
+
+                SettingsToggleRow(
+                    title = "Kirim Error ke WhatsApp",
+                    checked = draft.whatsappAlertEnabled,
+                    onCheckedChange = { updateAndPersistLive(draft.copy(whatsappAlertEnabled = it)) }
+                )
+
+                SmoothExpandSection(visible = draft.whatsappAlertEnabled) {
+                    CompactInputField(
+                        label = "Account SID",
+                        value = draft.twilioAccountSid,
+                        placeholder = "AC...",
+                        onValueChange = { draft = draft.copy(twilioAccountSid = it) }
+                    )
+
+                    CompactInputField(
+                        label = "Auth Token",
+                        value = draft.twilioAuthToken,
+                        placeholder = "Twilio Auth Token",
+                        onValueChange = { draft = draft.copy(twilioAuthToken = it) },
+                        isPassword = !showTwilioToken,
+                        trailingAction = {
+                            TextButton(
+                                onClick = { showTwilioToken = !showTwilioToken },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = if (showTwilioToken) "Tutup" else "Lihat",
+                                    color = AccentPrimary,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CompactInputField(
+                            label = "Pengirim (Sandbox)",
+                            value = draft.twilioFromNumber,
+                            placeholder = "whatsapp:+14155238886",
+                            onValueChange = { draft = draft.copy(twilioFromNumber = it) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        CompactInputField(
+                            label = "Tujuan (WA)",
+                            value = draft.twilioToNumber,
+                            placeholder = "+628...",
+                            keyboardType = KeyboardType.Phone,
+                            onValueChange = { draft = draft.copy(twilioToNumber = it) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    CompactInputField(
+                        label = "Content SID (Opsional)",
+                        value = draft.twilioContentSid,
+                        placeholder = "HX...",
+                        onValueChange = { draft = draft.copy(twilioContentSid = it) }
+                    )
+                }
+
+                SmoothExpandSection(
+                    visible = draft.whatsappAlertEnabled ||
+                        outboxStats.activeQueueCount > 0 ||
+                        outboxStats.deadLetterCount > 0 ||
+                        outboxRecords.isNotEmpty()
+                ) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = BgRecessed,
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, HairlineBorder)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = if (outboxStats.activeQueueCount > 0) {
+                                    "Outbox: ${outboxStats.activeQueueCount} Antrean (Retry maks 60 dtk) · ${outboxStats.sentCount} Terkirim"
+                                } else {
+                                    "Outbox: ${outboxStats.sentCount} Terkirim"
+                                },
+                                style = TelemetryLabelStyle,
+                                color = when {
+                                    outboxStats.activeQueueCount > 0 -> StatusWarning
+                                    outboxStats.sentCount > 0 -> StatusConnected
+                                    else -> TextSecondary
+                                },
+                                fontSize = 10.sp
+                            )
+                            val detailMsg = twilioTestStatus ?: outboxStats.lastError
+                            if (!detailMsg.isNullOrBlank()) {
+                                Text(
+                                    text = detailMsg,
+                                    color = TextSecondary,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (draft.whatsappAlertEnabled) {
+                            QuickPresetChip(
+                                label = "Tes Kirim WA",
+                                selected = true,
+                                onClick = {
+                                    val normalized = buildNormalizedDraft()
+                                    draft = normalized
+                                    onSendTestWhatsApp(normalized)
+                                }
+                            )
+                        }
+                        QuickPresetChip(
+                            label = "Lihat Outbox (${outboxRecords.size})",
+                            selected = false,
+                            onClick = { activeTab = SheetTab.OUTBOX }
+                        )
+                        if (outboxStats.activeQueueCount > 0 || outboxStats.deadLetterCount > 0) {
+                            QuickPresetChip(
+                                label = "Kirim Ulang Antrean",
+                                selected = false,
+                                onClick = onRetryOutboxAlerts
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                HorizontalDivider(thickness = 1.dp, color = HairlineBorder)
+            }
+        }
+
         item(key = "advanced") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
                 SettingsToggleRow(
                     title = "Kalibrasi Fisik (Advanced)",
                     checked = draft.advancedCalibrationEnabled,
                     onCheckedChange = { updateAndPersistLive(draft.copy(advancedCalibrationEnabled = it)) }
                 )
 
-                if (draft.advancedCalibrationEnabled) {
+                SmoothExpandSection(visible = draft.advancedCalibrationEnabled) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -381,19 +644,382 @@ fun SettingsSheetContent(
             }
         }
 
-        item(key = "save") {
-            Spacer(modifier = Modifier.height(4.dp))
-            Button(
-                onClick = { onSaveAndClose(buildNormalizedDraft()) },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = AccentPrimary,
-                    contentColor = AccentOnPrimary
-                ),
+            item(key = "save") {
+                Spacer(modifier = Modifier.height(4.dp))
+                Button(
+                    onClick = { onSaveAndClose(buildNormalizedDraft()) },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = AccentPrimary,
+                        contentColor = AccentOnPrimary
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(vertical = 13.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(text = "SIMPAN & TUTUP", fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp)
+                }
+            }
+        }
+        }
+        }
+    }
+}
+
+@Composable
+private fun SmoothExpandSection(
+    visible: Boolean,
+    content: @Composable () -> Unit
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = expandVertically(
+            animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
+            expandFrom = Alignment.Top
+        ) + fadeIn(
+            animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing)
+        ),
+        exit = shrinkVertically(
+            animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+            shrinkTowards = Alignment.Top
+        ) + fadeOut(
+            animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SheetTabButton(
+    label: String,
+    selected: Boolean,
+    hasPendingDot: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val animSpec = tween<androidx.compose.ui.graphics.Color>(durationMillis = 320, easing = FastOutSlowInEasing)
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) AccentPrimary else SurfaceElevated,
+        animationSpec = animSpec,
+        label = "tab_bg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) AccentPrimary else HairlineBorder,
+        animationSpec = animSpec,
+        label = "tab_border"
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (selected) AccentOnPrimary else TextSecondary,
+        animationSpec = animSpec,
+        label = "tab_text"
+    )
+
+    Surface(
+        onClick = onClick,
+        modifier = modifier,
+        color = bgColor,
+        shape = RoundedCornerShape(9.dp),
+        border = BorderStroke(1.dp, borderColor)
+    ) {
+        Row(
+            modifier = Modifier.padding(vertical = 9.dp, horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            if (hasPendingDot) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(if (selected) AccentOnPrimary else StatusWarning)
+                )
+                Spacer(modifier = Modifier.size(6.dp))
+            }
+            Text(
+                text = label,
+                style = TelemetryLabelStyle,
+                color = textColor,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
+private fun OutboxInspectorColumn(
+    outboxStats: AlertOutboxStats,
+    outboxRecords: List<AlertOutboxRecord>,
+    twilioTestStatus: String?,
+    canSendTest: Boolean,
+    onSendTest: () -> Unit,
+    onRetryAll: () -> Unit,
+    onClearSent: () -> Unit,
+    onClearAll: () -> Unit
+) {
+    var filter by remember { mutableStateOf(OutboxFilter.ALL) }
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    LaunchedEffect(outboxStats.activeQueueCount) {
+        nowMs = System.currentTimeMillis()
+        while (outboxStats.activeQueueCount > 0) {
+            delay(1000L)
+            nowMs = System.currentTimeMillis()
+        }
+    }
+
+    val filteredRecords = remember(outboxRecords, filter) {
+        when (filter) {
+            OutboxFilter.ALL -> outboxRecords
+            OutboxFilter.QUEUED -> outboxRecords.filter { it.status != AlertDeliveryStatus.SENT }
+            OutboxFilter.SENT -> outboxRecords.filter { it.status == AlertDeliveryStatus.SENT }
+        }
+    }
+
+    val schedulerBanner = when {
+        outboxStats.activeQueueCount > 0 ->
+            "SCHEDULER AKTIF · ${outboxStats.activeQueueCount} nyangkut di Outbox (Retry maks 60 dtk)"
+        outboxStats.sentCount > 0 ->
+            "SCHEDULER STANDBY · Semua pesan sukses terkirim (${outboxStats.sentCount})"
+        else ->
+            "OUTBOX KOSONG · Belum ada pesan alert error"
+    }
+    val schedulerColor = when {
+        outboxStats.activeQueueCount > 0 -> StatusWarning
+        outboxStats.sentCount > 0 -> StatusConnected
+        else -> TextSecondary
+    }
+
+    val timeFormatter = remember { SimpleDateFormat("dd MMM HH:mm:ss", Locale.getDefault()) }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item(key = "scheduler_summary") {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = SurfaceCard,
                 shape = RoundedCornerShape(10.dp),
-                contentPadding = PaddingValues(vertical = 13.dp),
-                modifier = Modifier.fillMaxWidth()
+                border = BorderStroke(1.dp, schedulerColor.copy(alpha = 0.45f))
             ) {
-                Text(text = "SIMPAN & TUTUP", fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp)
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = schedulerBanner,
+                        style = TelemetryLabelStyle,
+                        color = schedulerColor,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    if (!twilioTestStatus.isNullOrBlank()) {
+                        Text(
+                            text = twilioTestStatus,
+                            color = TextPrimary,
+                            fontSize = 11.sp
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (canSendTest) {
+                            QuickPresetChip(
+                                label = "Tes Kirim WA",
+                                selected = true,
+                                onClick = onSendTest
+                            )
+                        }
+                        if (outboxStats.activeQueueCount > 0) {
+                            QuickPresetChip(
+                                label = "Kirim Ulang Sekarang",
+                                selected = false,
+                                onClick = onRetryAll
+                            )
+                        }
+                        if (outboxStats.sentCount > 0) {
+                            QuickPresetChip(
+                                label = "Bersihkan Sukses",
+                                selected = false,
+                                onClick = onClearSent
+                            )
+                        }
+                        if (outboxRecords.isNotEmpty()) {
+                            QuickPresetChip(
+                                label = "Hapus Semua",
+                                selected = false,
+                                onClick = onClearAll
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item(key = "outbox_filters") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutboxFilter.entries.forEach { itemFilter ->
+                    val count = when (itemFilter) {
+                        OutboxFilter.ALL -> outboxRecords.size
+                        OutboxFilter.QUEUED -> outboxRecords.count { it.status != AlertDeliveryStatus.SENT }
+                        OutboxFilter.SENT -> outboxRecords.count { it.status == AlertDeliveryStatus.SENT }
+                    }
+                    QuickPresetChip(
+                        label = "${itemFilter.label} ($count)",
+                        selected = filter == itemFilter,
+                        onClick = { filter = itemFilter }
+                    )
+                }
+            }
+        }
+
+        if (filteredRecords.isEmpty()) {
+            item(key = "empty_outbox") {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = BgRecessed,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, HairlineBorder)
+                ) {
+                    Text(
+                        text = "Tidak ada pesan pada kategori ini.",
+                        color = TextMuted,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
+            }
+        } else {
+            items(filteredRecords, key = { it.id }) { record ->
+                OutboxRecordCard(
+                    record = record,
+                    nowMs = nowMs,
+                    timeFormatter = timeFormatter,
+                    modifier = Modifier.animateItem(
+                        fadeInSpec = tween(durationMillis = 300),
+                        fadeOutSpec = tween(durationMillis = 220),
+                        placementSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing)
+                    )
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OutboxRecordCard(
+    record: AlertOutboxRecord,
+    nowMs: Long,
+    timeFormatter: SimpleDateFormat,
+    modifier: Modifier = Modifier
+) {
+    val isSent = record.status == AlertDeliveryStatus.SENT
+    val isRetrying = record.status == AlertDeliveryStatus.RETRYING ||
+        record.status == AlertDeliveryStatus.DEAD_LETTER
+
+    val statusColor = when {
+        isSent -> StatusConnected
+        isRetrying -> StatusWarning
+        else -> AccentPrimary
+    }
+    val statusBadge = when {
+        isSent -> "SUKSES TERKIRIM"
+        isRetrying -> "SCHEDULER RETRY · KE-${record.attemptCount + 1}"
+        else -> "MENUNGGU DIKIRIM"
+    }
+
+    val schedulerNote = when {
+        isSent ->
+            "Terkirim ke WhatsApp Twilio (percobaan ke-${record.attemptCount + 1}) · ${timeFormatter.format(Date(record.updatedAtMs))}"
+        isRetrying -> {
+            val secLeft = ((record.nextRetryAtMs - nowMs) / 1000L).coerceAtLeast(0L)
+            if (secLeft > 0L) {
+                "Nyangkut di Outbox · Scheduler aktif, coba lagi dalam ${secLeft} dtk"
+            } else {
+                "Nyangkut di Outbox · Scheduler menunggu koneksi / mengirim..."
+            }
+        }
+        else -> "Di Outbox · Menunggu pengiriman pertama"
+    }
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = BgRecessed,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, if (isSent) HairlineBorder else statusColor.copy(alpha = 0.55f))
+    ) {
+        Column(
+            modifier = Modifier.padding(11.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    color = statusColor.copy(alpha = 0.16f),
+                    shape = RoundedCornerShape(5.dp),
+                    border = BorderStroke(1.dp, statusColor.copy(alpha = 0.45f))
+                ) {
+                    Text(
+                        text = statusBadge,
+                        style = TelemetryLabelStyle,
+                        color = statusColor,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+
+                Text(
+                    text = timeFormatter.format(Date(record.createdAtMs)),
+                    style = TelemetryValueStyle,
+                    color = TextMuted,
+                    fontSize = 10.sp
+                )
+            }
+
+            Text(
+                text = record.title,
+                color = TextPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+
+            if (record.body.isNotBlank()) {
+                Text(
+                    text = record.body,
+                    color = TextSecondary,
+                    fontSize = 11.sp
+                )
+            }
+
+            Text(
+                text = schedulerNote,
+                color = statusColor,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Medium
+            )
+
+            if (!record.lastError.isNullOrBlank() && !isSent) {
+                Text(
+                    text = "Error terakhir: ${record.lastError}",
+                    color = TextMuted,
+                    fontSize = 10.sp
+                )
             }
         }
     }

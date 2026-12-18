@@ -1,5 +1,12 @@
 package com.jonathangunawan.smartcar.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -47,6 +54,7 @@ fun TopStatusBar(
     wifiMode: String,
     transportMode: WemosTransportMode,
     signal: SignalStatus,
+    outboxActiveCount: Int = 0,
     onOpenSettings: () -> Unit
 ) {
     Row(
@@ -113,6 +121,16 @@ fun TopStatusBar(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     MachinedGearIcon(color = TextPrimary, size = 19.dp)
+                    if (outboxActiveCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 6.dp, end = 6.dp)
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(StatusWarning)
+                        )
+                    }
                 }
             }
         }
@@ -192,7 +210,7 @@ fun ConnectionAlertStrip(
     onRetryConnection: () -> Unit
 ) {
     val isWeak = isConnected && signal.quality == SignalQuality.WEAK
-    if (isConnected && !isWeak) return
+    val visible = !isConnected || isWeak
 
     val borderColor = if (!isConnected && hasConnectedOnce) {
         StopRed.copy(alpha = 0.65f)
@@ -209,52 +227,64 @@ fun ConnectionAlertStrip(
         }
     }
 
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        color = SurfaceCard,
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, borderColor)
+    AnimatedVisibility(
+        visible = visible,
+        enter = expandVertically(
+            animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+            expandFrom = Alignment.Top
+        ) + fadeIn(animationSpec = tween(durationMillis = 300)),
+        exit = shrinkVertically(
+            animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+            shrinkTowards = Alignment.Top
+        ) + fadeOut(animationSpec = tween(durationMillis = 220))
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = SurfaceCard,
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, borderColor)
         ) {
             Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(dotColor)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = headline,
-                    style = TelemetryLabelStyle,
-                    color = TextPrimary,
-                    fontSize = 10.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            if (!isConnected) {
-                Surface(
-                    onClick = onRetryConnection,
-                    color = SurfaceElevated,
-                    shape = RoundedCornerShape(6.dp),
-                    border = BorderStroke(1.dp, HairlineBorder)
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = if (hasConnectedOnce) "SAMBUNG" else "COBA",
-                        style = TelemetryValueStyle,
-                        color = AccentPrimary,
-                        fontSize = 10.sp,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(dotColor)
                     )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = headline,
+                        style = TelemetryLabelStyle,
+                        color = TextPrimary,
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                if (!isConnected) {
+                    Surface(
+                        onClick = onRetryConnection,
+                        color = SurfaceElevated,
+                        shape = RoundedCornerShape(6.dp),
+                        border = BorderStroke(1.dp, HairlineBorder)
+                    ) {
+                        Text(
+                            text = if (hasConnectedOnce) "SAMBUNG" else "COBA",
+                            style = TelemetryValueStyle,
+                            color = AccentPrimary,
+                            fontSize = 10.sp,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             }
         }

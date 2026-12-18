@@ -79,6 +79,10 @@ fun SmartCarRoute(
         onCloseSettings = viewModel::onCloseSettings,
         onRetryConnection = viewModel::onRetryConnection,
         onUpdateSettingsLive = viewModel::onUpdateSettingsLive,
+        onSendTestWhatsApp = viewModel::onSendTestWhatsAppAlert,
+        onRetryOutboxAlerts = viewModel::onRetryOutboxAlerts,
+        onClearSentOutbox = viewModel::onClearSentOutboxAlerts,
+        onClearAllOutbox = viewModel::onClearAllOutboxAlerts,
         onSaveSettings = viewModel::onSaveSettings,
         onSelectRobotMode = { mode ->
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -123,6 +127,10 @@ fun SmartCarScreen(
     onCloseSettings: () -> Unit = {},
     onRetryConnection: () -> Unit = {},
     onUpdateSettingsLive: (AppSettings) -> Unit = {},
+    onSendTestWhatsApp: (AppSettings) -> Unit = {},
+    onRetryOutboxAlerts: () -> Unit = {},
+    onClearSentOutbox: () -> Unit = {},
+    onClearAllOutbox: () -> Unit = {},
     onSaveSettings: (AppSettings) -> Unit = {},
     onSelectRobotMode: (RobotMode) -> Unit = {},
     onSelectAiMode: (AiEngineMode) -> Unit = {},
@@ -166,6 +174,7 @@ fun SmartCarScreen(
                     wifiMode = uiState.telemetry.wifiMode,
                     transportMode = uiState.telemetry.transportMode,
                     signal = uiState.telemetry.signal,
+                    outboxActiveCount = uiState.outboxStats.activeQueueCount,
                     onOpenSettings = onOpenSettings
                 )
 
@@ -257,6 +266,7 @@ fun SmartCarScreen(
                 wifiMode = uiState.telemetry.wifiMode,
                 transportMode = uiState.telemetry.transportMode,
                 signal = uiState.telemetry.signal,
+                outboxActiveCount = uiState.outboxStats.activeQueueCount,
                 onOpenSettings = onOpenSettings
             )
 
@@ -318,7 +328,14 @@ fun SmartCarScreen(
         ) {
             SettingsSheetContent(
                 currentSettings = uiState.settings,
+                outboxStats = uiState.outboxStats,
+                outboxRecords = uiState.outboxRecords,
+                twilioTestStatus = uiState.twilioTestStatus,
                 onLiveUpdate = onUpdateSettingsLive,
+                onSendTestWhatsApp = onSendTestWhatsApp,
+                onRetryOutboxAlerts = onRetryOutboxAlerts,
+                onClearSentOutbox = onClearSentOutbox,
+                onClearAllOutbox = onClearAllOutbox,
                 onSaveAndClose = onSaveSettings
             )
         }

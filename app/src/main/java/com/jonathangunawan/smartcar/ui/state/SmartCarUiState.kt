@@ -3,6 +3,8 @@ package com.jonathangunawan.smartcar.ui.state
 import androidx.compose.runtime.Immutable
 import com.jonathangunawan.smartcar.domain.model.ActiveAiSource
 import com.jonathangunawan.smartcar.domain.model.AiEngineMode
+import com.jonathangunawan.smartcar.domain.model.AlertOutboxRecord
+import com.jonathangunawan.smartcar.domain.model.AlertOutboxStats
 import com.jonathangunawan.smartcar.domain.model.AppSettings
 import com.jonathangunawan.smartcar.domain.model.TelemetryState
 
@@ -24,5 +26,8 @@ data class SmartCarUiState(
     val showSettings: Boolean = false,
     val requestAudioPermission: Boolean = false,
     val hasConnectedOnce: Boolean = false,
-    val rangeAlertTick: Int = 0
+    val rangeAlertTick: Int = 0,
+    val outboxStats: AlertOutboxStats = AlertOutboxStats(),
+    val outboxRecords: List<AlertOutboxRecord> = emptyList(),
+    val twilioTestStatus: String? = null
 )

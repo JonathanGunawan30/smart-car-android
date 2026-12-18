@@ -8,7 +8,10 @@ import androidx.lifecycle.viewModelScope
 import com.jonathangunawan.smartcar.SmartCarApplication
 import com.jonathangunawan.smartcar.data.local.SettingsRepository
 import com.jonathangunawan.smartcar.data.remote.WemosTelemetryDto
+import com.jonathangunawan.smartcar.data.repository.AlertDeliveryCoordinator
+import com.jonathangunawan.smartcar.data.repository.AlertTestOutcome
 import com.jonathangunawan.smartcar.data.repository.CommandInterpreter
+import com.jonathangunawan.smartcar.data.repository.FlushOutcome
 import com.jonathangunawan.smartcar.data.repository.SmartCarRepository
 import com.jonathangunawan.smartcar.domain.model.ActionStep
 import com.jonathangunawan.smartcar.domain.model.ActiveAiSource
@@ -48,7 +51,8 @@ class SmartCarViewModel(
     private val smartCarRepository: SmartCarRepository,
     private val commandInterpreter: CommandInterpreter,
     private val networkSignalMonitor: NetworkSignalMonitor,
-    private val voiceFeedbackManager: VoiceFeedbackManager
+    private val voiceFeedbackManager: VoiceFeedbackManager,
+    private val alertDeliveryCoordinator: AlertDeliveryCoordinator? = null
 ) : AndroidViewModel(application) {
 
     private val _uiState = MutableStateFlow(SmartCarUiState())
@@ -79,6 +83,7 @@ class SmartCarViewModel(
     private var consecutiveZeroDistances = 0
     private val initialSettingsReady = CompletableDeferred<Unit>()
     private var hasConnectedOnce = false
+    private var connectionSessionId = 0
     private var consecutiveWeakSignals = 0
     private var wasWeakAlertActive = false
     private var lastRangeAlertTtsAtMs = 0L
@@ -89,7 +94,41 @@ class SmartCarViewModel(
         observeNetworkSnapshot()
         observeVoiceInput()
         observeWebSocketTelemetry()
+        observeAlertOutbox()
         startTelemetryLoop()
+    }
+
+    private fun observeAlertOutbox() {
+        val coordinator = alertDeliveryCoordinator ?: return
+        viewModelScope.launch {
+            coordinator.outboxStats.collect { stats ->
+                _uiState.update { state ->
+                    if (state.outboxStats == stats) state else state.copy(outboxStats = stats)
+                }
+            }
+        }
+        viewModelScope.launch {
+            coordinator.outboxRecords.collect { records ->
+                _uiState.update { state ->
+                    if (state.outboxRecords == records) state else state.copy(outboxRecords = records)
+                }
+            }
+        }
+    }
+
+    private fun reportOperationalError(
+        dedupKey: String,
+        title: String,
+        detail: String
+    ) {
+        val coordinator = alertDeliveryCoordinator ?: return
+        viewModelScope.launch {
+            coordinator.reportError(
+                dedupKey = dedupKey,
+                title = title,
+                detail = detail
+            )
+        }
     }
 
     private fun observeSettings() {
@@ -349,6 +388,12 @@ class SmartCarViewModel(
                             )
                             if (wasPreviouslyConnected) {
                                 cancelActiveMotionLoopsOnDisconnect()
+                                val lastDbm = _uiState.value.telemetry.signal.primaryDbm?.let { "$it dBm" } ?: "--"
+                                reportOperationalError(
+                                    dedupKey = "wemos_disconnect_s${connectionSessionId}_${targetUrl.hashCode()}",
+                                    title = "Wemos Terputus (Auto-Stop Aktif)",
+                                    detail = "Target: $targetUrl · Sinyal terakhir: $lastDbm · Error: ${err.message ?: "Timeout"}"
+                                )
                             }
 
                             val signal = buildSignalStatus(isConnected = false, net = net)
@@ -382,6 +427,9 @@ class SmartCarViewModel(
         val now = System.currentTimeMillis()
         if (nowConnected) {
             val reconnectedAfterDrop = hasConnectedOnce && !wasConnected
+            if (!wasConnected) {
+                connectionSessionId++
+            }
             hasConnectedOnce = true
             if (reconnectedAfterDrop) {
                 consecutiveWeakSignals = 0
@@ -563,6 +611,12 @@ class SmartCarViewModel(
                             lastResponse = resolution.voiceReply
                         )
                     }
+                    val aiKeyHash = "${trimmed.lowercase()}|${resolution.errorMessage}".hashCode()
+                    reportOperationalError(
+                        dedupKey = "ai_failed:$aiKeyHash",
+                        title = "AI Command Gagal",
+                        detail = "Input: \"${trimmed.take(80)}\" · Penyebab: ${resolution.errorMessage}"
+                    )
                     voiceFeedbackManager.speak(resolution.voiceReply, snapshot.settings.ttsEnabled)
                 }
 
@@ -663,6 +717,15 @@ class SmartCarViewModel(
                 if (ttsEnabled) {
                     voiceFeedbackManager.speak("Koneksi terputus, mobil berhenti", enabled = true, flushQueue = true)
                 }
+                val actionLabel = steps.firstOrNull()?.spokenCue?.ifBlank { null }
+                    ?: steps.firstOrNull()?.action?.toString()
+                    ?: "perintah"
+                val failKeyHash = "$actionLabel|$reason".lowercase().hashCode()
+                reportOperationalError(
+                    dedupKey = "cmd_failed_s${connectionSessionId}:$failKeyHash",
+                    title = "Perintah Gagal / Dihentikan",
+                    detail = "Aksi: ${actionLabel.take(60)} · Target: $wemosUrl · Alasan: $reason"
+                )
             } else {
                 _uiState.update { state ->
                     val mode = state.telemetry.robotMode
@@ -780,11 +843,59 @@ class SmartCarViewModel(
     }
 
     fun onOpenSettings() {
-        _uiState.update { it.copy(showSettings = true) }
+        _uiState.update { it.copy(showSettings = true, twilioTestStatus = null) }
     }
 
     fun onCloseSettings() {
         _uiState.update { it.copy(showSettings = false) }
+    }
+
+    fun onSendTestWhatsAppAlert(draftSettings: AppSettings) {
+        val coordinator = alertDeliveryCoordinator ?: return
+        val normalized = draftSettings.normalized()
+        viewModelScope.launch {
+            settingsRepository.updateSettings(normalized)
+            _uiState.update { it.copy(settings = normalized, twilioTestStatus = "Mengirim tes ke Twilio...") }
+            val outcomeMsg = when (val outcome = coordinator.sendTestAlert()) {
+                is AlertTestOutcome.Delivered -> "Terkirim ke WhatsApp Twilio!"
+                is AlertTestOutcome.QueuedForRetry -> "Masuk antrean Outbox (retry otomatis): ${outcome.reason}"
+                is AlertTestOutcome.ConfigError -> outcome.reason
+            }
+            _uiState.update { it.copy(twilioTestStatus = outcomeMsg) }
+        }
+    }
+
+    fun onRetryOutboxAlerts() {
+        val coordinator = alertDeliveryCoordinator ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(twilioTestStatus = "Mengirim ulang antrean...") }
+            val msg = when (coordinator.retryAllNow()) {
+                FlushOutcome.DONE -> "Antrean Outbox diproses selesai"
+                FlushOutcome.NEEDS_RETRY -> "Masih gagal, terus dicoba ulang maks tiap 60 detik"
+                FlushOutcome.SKIPPED -> "Aktifkan alert & lengkapi konfigurasi Twilio dulu"
+            }
+            _uiState.update { it.copy(twilioTestStatus = msg) }
+        }
+    }
+
+    fun onClearSentOutboxAlerts() {
+        val coordinator = alertDeliveryCoordinator ?: return
+        viewModelScope.launch {
+            val removed = coordinator.clearSentHistory()
+            _uiState.update {
+                it.copy(
+                    twilioTestStatus = if (removed > 0) "$removed riwayat terkirim dibersihkan" else null
+                )
+            }
+        }
+    }
+
+    fun onClearAllOutboxAlerts() {
+        val coordinator = alertDeliveryCoordinator ?: return
+        viewModelScope.launch {
+            coordinator.clearAllHistory()
+            _uiState.update { it.copy(twilioTestStatus = "Semua data Outbox dibersihkan") }
+        }
     }
 
     fun onUpdateSettingsLive(updated: AppSettings) {
@@ -843,7 +954,8 @@ class SmartCarViewModel(
                     smartCarRepository = c.smartCarRepository,
                     commandInterpreter = c.commandInterpreter,
                     networkSignalMonitor = c.networkSignalMonitor,
-                    voiceFeedbackManager = c.voiceFeedbackManager
+                    voiceFeedbackManager = c.voiceFeedbackManager,
+                    alertDeliveryCoordinator = c.alertDeliveryCoordinator
                 ) as T
             }
         }
