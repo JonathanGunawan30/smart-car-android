@@ -15,12 +15,15 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
+private val DefaultIconStroke = 1.5.dp
+
 @Composable
-fun StopOctagonIcon(color: Color, size: Dp) {
+fun StopOctagonIcon(color: Color, size: Dp = 16.dp) {
     Box(
         modifier = Modifier
             .size(size)
@@ -39,10 +42,14 @@ fun StopOctagonIcon(color: Color, size: Dp) {
                     lineTo(w * 0.08f, h * c)
                     close()
                 }
-                val strokeStyle = Stroke(width = w * 0.1f, join = StrokeJoin.Round)
-                val innerTopLeft = Offset(w * 0.34f, h * 0.34f)
-                val innerSize = Size(w * 0.32f, h * 0.32f)
-                val innerRadius = CornerRadius(w * 0.06f, w * 0.06f)
+                val strokeStyle = Stroke(
+                    width = DefaultIconStroke.toPx(),
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round
+                )
+                val innerTopLeft = Offset(w * 0.36f, h * 0.36f)
+                val innerSize = Size(w * 0.28f, h * 0.28f)
+                val innerRadius = CornerRadius(w * 0.05f, w * 0.05f)
 
                 onDrawBehind {
                     drawPath(path = octagon, color = color, style = strokeStyle)
@@ -58,15 +65,19 @@ fun StopOctagonIcon(color: Color, size: Dp) {
 }
 
 @Composable
-fun HeadlightIcon(isOn: Boolean, color: Color, size: Dp) {
+fun HeadlightIcon(isOn: Boolean, color: Color, size: Dp = 16.dp) {
     Box(
         modifier = Modifier
             .size(size)
             .drawWithCache {
                 val w = this.size.width
                 val h = this.size.height
-                val strokeWidth = w * 0.1f
-                val strokeStyle = Stroke(width = strokeWidth, join = StrokeJoin.Round)
+                val strokeWidth = DefaultIconStroke.toPx()
+                val strokeStyle = Stroke(
+                    width = strokeWidth,
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round
+                )
                 val housing = Path().apply {
                     moveTo(w * 0.42f, h * 0.22f)
                     lineTo(w * 0.48f, h * 0.22f)
@@ -75,20 +86,16 @@ fun HeadlightIcon(isOn: Boolean, color: Color, size: Dp) {
                     cubicTo(w * 0.14f, h * 0.78f, w * 0.14f, h * 0.22f, w * 0.42f, h * 0.22f)
                     close()
                 }
-                val r1Start = Offset(w * 0.60f, h * 0.30f)
+                val r1Start = Offset(w * 0.62f, h * 0.30f)
                 val r1End = Offset(w * 0.88f, h * 0.22f)
-                val r2Start = Offset(w * 0.60f, h * 0.50f)
+                val r2Start = Offset(w * 0.62f, h * 0.50f)
                 val r2End = Offset(w * 0.90f, h * 0.50f)
-                val r3Start = Offset(w * 0.60f, h * 0.70f)
+                val r3Start = Offset(w * 0.62f, h * 0.70f)
                 val r3End = Offset(w * 0.88f, h * 0.78f)
 
                 onDrawBehind {
-                    if (isOn) {
-                        drawPath(path = housing, color = color)
-                    } else {
-                        drawPath(path = housing, color = color, style = strokeStyle)
-                    }
-                    val rayColor = color.copy(alpha = if (isOn) 1f else 0.45f)
+                    drawPath(path = housing, color = color, style = strokeStyle)
+                    val rayColor = color.copy(alpha = if (isOn) 1f else 0.38f)
                     drawLine(rayColor, r1Start, r1End, strokeWidth, cap = StrokeCap.Round)
                     drawLine(rayColor, r2Start, r2End, strokeWidth, cap = StrokeCap.Round)
                     drawLine(rayColor, r3Start, r3End, strokeWidth, cap = StrokeCap.Round)
@@ -98,14 +105,14 @@ fun HeadlightIcon(isOn: Boolean, color: Color, size: Dp) {
 }
 
 @Composable
-fun SpeedGaugeIcon(color: Color, size: Dp) {
+fun SpeedGaugeIcon(color: Color, size: Dp = 16.dp) {
     Canvas(modifier = Modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height
-        val stroke = w * 0.11f
+        val stroke = DefaultIconStroke.toPx()
 
         drawArc(
-            color = color.copy(alpha = 0.35f),
+            color = color.copy(alpha = 0.32f),
             startAngle = 145f,
             sweepAngle = 250f,
             useCenter = false,
@@ -126,27 +133,27 @@ fun SpeedGaugeIcon(color: Color, size: Dp) {
             color = color,
             start = Offset(w * 0.50f, h * 0.54f),
             end = Offset(w * 0.70f, h * 0.32f),
-            strokeWidth = stroke * 0.95f,
+            strokeWidth = stroke,
             cap = StrokeCap.Round
         )
         drawCircle(
             color = color,
-            radius = w * 0.09f,
+            radius = w * 0.08f,
             center = Offset(w * 0.50f, h * 0.54f)
         )
     }
 }
 
 @Composable
-fun SonarRadarIcon(color: Color, size: Dp) {
+fun SonarRadarIcon(color: Color, size: Dp = 16.dp) {
     Canvas(modifier = Modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height
-        val stroke = w * 0.10f
+        val stroke = DefaultIconStroke.toPx()
 
         drawCircle(
             color = color,
-            radius = w * 0.11f,
+            radius = w * 0.09f,
             center = Offset(w * 0.24f, h * 0.50f)
         )
         drawArc(
@@ -171,25 +178,27 @@ fun SonarRadarIcon(color: Color, size: Dp) {
 }
 
 @Composable
-fun MicCapsuleIcon(color: Color, size: Dp) {
+fun MicCapsuleIcon(color: Color, size: Dp = 16.dp) {
     Canvas(modifier = Modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height
-        val stroke = w * 0.10f
+        val stroke = DefaultIconStroke.toPx()
+        val strokeStyle = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
 
         drawRoundRect(
             color = color,
-            topLeft = Offset(w * 0.35f, h * 0.10f),
-            size = Size(w * 0.30f, h * 0.46f),
-            cornerRadius = CornerRadius(w * 0.15f, w * 0.15f)
+            topLeft = Offset(w * 0.35f, h * 0.12f),
+            size = Size(w * 0.30f, h * 0.42f),
+            cornerRadius = CornerRadius(w * 0.15f, w * 0.15f),
+            style = strokeStyle
         )
         drawArc(
             color = color,
             startAngle = 0f,
             sweepAngle = 180f,
             useCenter = false,
-            topLeft = Offset(w * 0.22f, h * 0.24f),
-            size = Size(w * 0.56f, h * 0.46f),
+            topLeft = Offset(w * 0.22f, h * 0.26f),
+            size = Size(w * 0.56f, h * 0.44f),
             style = Stroke(width = stroke, cap = StrokeCap.Round)
         )
         drawLine(
@@ -210,29 +219,38 @@ fun MicCapsuleIcon(color: Color, size: Dp) {
 }
 
 @Composable
-fun SendCommandIcon(color: Color, size: Dp) {
+fun SendCommandIcon(color: Color, size: Dp = 16.dp) {
     Box(
         modifier = Modifier
             .size(size)
             .drawWithCache {
                 val w = this.size.width
                 val h = this.size.height
+                val strokeWidth = DefaultIconStroke.toPx()
+                val strokeStyle = Stroke(
+                    width = strokeWidth,
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round
+                )
                 val path = Path().apply {
                     moveTo(w * 0.16f, h * 0.18f)
-                    lineTo(w * 0.88f, h * 0.50f)
+                    lineTo(w * 0.86f, h * 0.50f)
                     lineTo(w * 0.16f, h * 0.82f)
                     lineTo(w * 0.30f, h * 0.50f)
                     close()
                 }
+                val midStart = Offset(w * 0.30f, h * 0.50f)
+                val midEnd = Offset(w * 0.66f, h * 0.50f)
                 onDrawBehind {
-                    drawPath(path = path, color = color)
+                    drawPath(path = path, color = color, style = strokeStyle)
+                    drawLine(color = color, start = midStart, end = midEnd, strokeWidth = strokeWidth, cap = StrokeCap.Round)
                 }
             }
     )
 }
 
 @Composable
-fun MachinedGearIcon(color: Color, size: Dp) {
+fun MachinedGearIcon(color: Color, size: Dp = 16.dp) {
     Box(
         modifier = Modifier
             .size(size)
@@ -243,7 +261,7 @@ fun MachinedGearIcon(color: Color, size: Dp) {
                 val teeth = 8
                 val outerR = w * 0.44f
                 val rootR = w * 0.33f
-                val innerR = w * 0.16f
+                val innerR = w * 0.15f
                 val step = (2.0 * PI) / teeth
 
                 val gearPath = Path()
@@ -265,7 +283,11 @@ fun MachinedGearIcon(color: Color, size: Dp) {
                     gearPath.lineTo(p4.x, p4.y)
                 }
                 gearPath.close()
-                val strokeStyle = Stroke(width = w * 0.085f, join = StrokeJoin.Round)
+                val strokeStyle = Stroke(
+                    width = DefaultIconStroke.toPx(),
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round
+                )
                 val center = Offset(cx, cy)
 
                 onDrawBehind {
@@ -281,25 +303,26 @@ fun SignalAntennaIcon(
     activeBars: Int,
     activeColor: Color,
     inactiveColor: Color,
-    size: Dp
+    size: Dp = 16.dp
 ) {
     Canvas(modifier = Modifier.size(size)) {
         val totalBars = 4
         val w = this.size.width
         val h = this.size.height
-        val gap = w * 0.10f
-        val barWidth = (w - gap * (totalBars - 1)) / totalBars
+        val stroke = DefaultIconStroke.toPx()
+        val gap = (w - stroke * totalBars) / (totalBars + 1)
 
         for (i in 0 until totalBars) {
-            val fraction = 0.28f + i * 0.24f
-            val barHeight = h * fraction
-            val left = i * (barWidth + gap)
-            val top = h - barHeight
-            drawRoundRect(
+            val x = gap + i * (stroke + gap) + stroke / 2f
+            val fraction = 0.28f + i * 0.22f
+            val topY = h - (h * fraction)
+            val bottomY = h * 0.92f
+            drawLine(
                 color = if (i < activeBars) activeColor else inactiveColor,
-                topLeft = Offset(left, top),
-                size = Size(barWidth, barHeight),
-                cornerRadius = CornerRadius(barWidth * 0.30f, barWidth * 0.30f)
+                start = Offset(x, bottomY),
+                end = Offset(x, topY.coerceAtMost(bottomY)),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round
             )
         }
     }
