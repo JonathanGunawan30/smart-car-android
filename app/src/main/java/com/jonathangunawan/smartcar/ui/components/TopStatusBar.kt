@@ -33,11 +33,11 @@ import androidx.compose.ui.unit.sp
 import com.jonathangunawan.smartcar.domain.model.SignalQuality
 import com.jonathangunawan.smartcar.domain.model.SignalStatus
 import com.jonathangunawan.smartcar.domain.model.WemosTransportMode
-import com.jonathangunawan.smartcar.ui.theme.AccentPrimary
+import com.jonathangunawan.smartcar.ui.theme.AccentInk
 import com.jonathangunawan.smartcar.ui.theme.HairlineBorder
 import com.jonathangunawan.smartcar.ui.theme.StatusConnected
 import com.jonathangunawan.smartcar.ui.theme.StatusWarning
-import com.jonathangunawan.smartcar.ui.theme.StopRed
+import com.jonathangunawan.smartcar.ui.theme.StopRedInk
 import com.jonathangunawan.smartcar.ui.theme.SurfaceCard
 import com.jonathangunawan.smartcar.ui.theme.SurfaceElevated
 import com.jonathangunawan.smartcar.ui.theme.TelemetryLabelStyle
@@ -74,11 +74,11 @@ fun TopStatusBar(
                         .background(if (isConnected) StatusConnected else TextMuted)
                 )
                 Text(
-                    text = "SMART CAR",
+                    text = "Smart Car",
                     color = TextPrimary,
                     fontSize = 18.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 1.2.sp
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.2).sp
                 )
             }
 
@@ -89,7 +89,7 @@ fun TopStatusBar(
                 isConnected && cleanIp != null && !targetText.contains(cleanIp) ->
                     "$targetText · $cleanIp$modeBadge"
                 isConnected -> "$targetText$modeBadge"
-                else -> "WAIT · $targetText"
+                else -> "Menunggu · $targetText"
             }
 
             Text(
@@ -99,7 +99,7 @@ fun TopStatusBar(
                 fontSize = 11.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 3.dp)
+                modifier = Modifier.padding(top = 4.dp)
             )
         }
 
@@ -115,18 +115,18 @@ fun TopStatusBar(
             Surface(
                 onClick = onOpenSettings,
                 color = SurfaceElevated,
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(12.dp),
                 border = BorderStroke(1.dp, HairlineBorder),
-                modifier = Modifier.size(40.dp)
+                modifier = Modifier.size(44.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    MachinedGearIcon(color = TextPrimary, size = 19.dp)
+                    MachinedGearIcon(color = TextSecondary, size = 18.dp)
                     if (outboxActiveCount > 0) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .padding(top = 6.dp, end = 6.dp)
-                                .size(7.dp)
+                                .padding(top = 8.dp, end = 8.dp)
+                                .size(8.dp)
                                 .clip(CircleShape)
                                 .background(StatusWarning)
                         )
@@ -145,48 +145,48 @@ private fun LinkTelemetryPill(
     val signalColor = when (signal.quality) {
         SignalQuality.EXCELLENT, SignalQuality.GOOD -> StatusConnected
         SignalQuality.FAIR -> StatusWarning
-        SignalQuality.WEAK -> StopRed
+        SignalQuality.WEAK -> StopRedInk
         SignalQuality.NONE -> TextMuted
     }
 
     val metricText = when {
-        signal.quality == SignalQuality.NONE -> "OFFLINE"
+        signal.quality == SignalQuality.NONE -> "Offline"
         signal.primaryDbm != null && signal.latencyMs != null ->
-            "${signal.primaryDbm}dBm · ${signal.latencyMs}ms"
-        signal.primaryDbm != null -> "${signal.primaryDbm}dBm"
-        signal.latencyMs != null -> "${signal.latencyMs}ms"
-        else -> signal.quality.label.uppercase()
+            "${signal.primaryDbm} dBm · ${signal.latencyMs} ms"
+        signal.primaryDbm != null -> "${signal.primaryDbm} dBm"
+        signal.latencyMs != null -> "${signal.latencyMs} ms"
+        else -> signal.quality.label
     }
 
     val protoColor = when (transportMode) {
-        WemosTransportMode.WEBSOCKET -> AccentPrimary
+        WemosTransportMode.WEBSOCKET -> AccentInk
         WemosTransportMode.HTTP -> TextSecondary
         WemosTransportMode.DISCONNECTED -> TextMuted
     }
 
     Surface(
         color = SurfaceCard,
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(8.dp),
         border = BorderStroke(1.dp, HairlineBorder)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (transportMode != WemosTransportMode.DISCONNECTED) {
                 Text(
                     text = transportMode.shortLabel,
                     style = TelemetryValueStyle,
                     color = protoColor,
-                    fontSize = 10.sp
+                    fontSize = 11.sp
                 )
             }
             SignalAntennaIcon(
                 activeBars = signal.quality.bars,
                 activeColor = signalColor,
                 inactiveColor = HairlineBorder,
-                size = 13.dp
+                size = 16.dp
             )
             Text(
                 text = metricText,
@@ -213,17 +213,17 @@ fun ConnectionAlertStrip(
     val visible = !isConnected || isWeak
 
     val borderColor = if (!isConnected && hasConnectedOnce) {
-        StopRed.copy(alpha = 0.65f)
+        StopRedInk.copy(alpha = 0.55f)
     } else {
-        StatusWarning.copy(alpha = 0.60f)
+        StatusWarning.copy(alpha = 0.50f)
     }
-    val dotColor = if (!isConnected && hasConnectedOnce) StopRed else StatusWarning
+    val dotColor = if (!isConnected && hasConnectedOnce) StopRedInk else StatusWarning
     val headline = when {
-        !isConnected && hasConnectedOnce -> "SINYAL TERPUTUS · AUTO-STOP AKTIF"
-        !isConnected -> "MENUNGGU KONEKSI WEMOS..."
+        !isConnected && hasConnectedOnce -> "Sinyal terputus · Auto-stop aktif"
+        !isConnected -> "Menunggu koneksi Wemos"
         else -> {
             val dbmSuffix = signal.primaryDbm?.let { " ($it dBm)" } ?: ""
-            "SINYAL LEMAH$dbmSuffix · MENDEKATLAH"
+            "Sinyal lemah$dbmSuffix · Mendekatlah"
         }
     }
 
@@ -241,11 +241,11 @@ fun ConnectionAlertStrip(
         Surface(
             modifier = Modifier.fillMaxWidth(),
             color = SurfaceCard,
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(8.dp),
             border = BorderStroke(1.dp, borderColor)
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -255,7 +255,7 @@ fun ConnectionAlertStrip(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(7.dp)
+                            .size(8.dp)
                             .clip(CircleShape)
                             .background(dotColor)
                     )
@@ -264,7 +264,7 @@ fun ConnectionAlertStrip(
                         text = headline,
                         style = TelemetryLabelStyle,
                         color = TextPrimary,
-                        fontSize = 10.sp,
+                        fontSize = 11.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -274,15 +274,15 @@ fun ConnectionAlertStrip(
                     Surface(
                         onClick = onRetryConnection,
                         color = SurfaceElevated,
-                        shape = RoundedCornerShape(6.dp),
+                        shape = RoundedCornerShape(8.dp),
                         border = BorderStroke(1.dp, HairlineBorder)
                     ) {
                         Text(
-                            text = if (hasConnectedOnce) "SAMBUNG" else "COBA",
+                            text = if (hasConnectedOnce) "Sambung" else "Coba",
                             style = TelemetryValueStyle,
-                            color = AccentPrimary,
-                            fontSize = 10.sp,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            color = AccentInk,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                         )
                     }
                 }

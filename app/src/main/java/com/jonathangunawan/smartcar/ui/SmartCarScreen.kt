@@ -157,15 +157,15 @@ fun SmartCarScreen(
             modifier = modifier
                 .fillMaxSize()
                 .background(BgCanvas)
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Column(
                 modifier = Modifier
                     .weight(1.05f)
                     .fillMaxHeight()
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 TopStatusBar(
                     isConnected = uiState.telemetry.isConnected,
@@ -242,13 +242,13 @@ fun SmartCarScreen(
             modifier
                 .fillMaxSize()
                 .background(BgCanvas)
-                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
         } else {
             modifier
                 .fillMaxSize()
                 .background(BgCanvas)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
         }
 
         Column(
@@ -256,7 +256,7 @@ fun SmartCarScreen(
             verticalArrangement = if (useSingleViewport) {
                 Arrangement.SpaceBetween
             } else {
-                Arrangement.spacedBy(10.dp)
+                Arrangement.spacedBy(12.dp)
             }
         ) {
             TopStatusBar(
@@ -342,7 +342,7 @@ fun SmartCarScreen(
     }
 }
 
-@Preview(showBackground = true, backgroundColor = 0xFF0A0C10)
+@Preview(showBackground = true, backgroundColor = 0xFF0B0C0E)
 @Composable
 private fun SmartCarScreenPreview() {
     SmartCarTheme {
@@ -352,7 +352,7 @@ private fun SmartCarScreenPreview() {
 
 @Preview(
     showBackground = true,
-    backgroundColor = 0xFF0A0C10,
+    backgroundColor = 0xFF0B0C0E,
     widthDp = 840,
     heightDp = 390
 )

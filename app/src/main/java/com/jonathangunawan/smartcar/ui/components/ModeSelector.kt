@@ -1,5 +1,6 @@
 package com.jonathangunawan.smartcar.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -18,11 +19,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jonathangunawan.smartcar.domain.model.RobotMode
-import com.jonathangunawan.smartcar.ui.theme.AccentOnPrimary
-import com.jonathangunawan.smartcar.ui.theme.AccentPrimary
 import com.jonathangunawan.smartcar.ui.theme.HairlineBorder
+import com.jonathangunawan.smartcar.ui.theme.HairlineStrong
+import com.jonathangunawan.smartcar.ui.theme.SurfaceActive
 import com.jonathangunawan.smartcar.ui.theme.SurfaceCard
-import com.jonathangunawan.smartcar.ui.theme.TextSecondary
+import com.jonathangunawan.smartcar.ui.theme.TextMuted
+import com.jonathangunawan.smartcar.ui.theme.TextPrimary
 
 @Composable
 fun ModeSelector(
@@ -32,26 +34,26 @@ fun ModeSelector(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(SurfaceCard)
-            .border(1.dp, HairlineBorder, RoundedCornerShape(10.dp))
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp)
+            .border(1.dp, HairlineBorder, RoundedCornerShape(12.dp))
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         RobotMode.entries.forEach { mode ->
             val selected = mode == selectedMode
             Surface(
                 onClick = { onSelectMode(mode) },
-                color = if (selected) AccentPrimary else Color.Transparent,
-                shape = RoundedCornerShape(7.dp),
+                color = if (selected) SurfaceActive else Color.Transparent,
+                shape = RoundedCornerShape(8.dp),
+                border = if (selected) BorderStroke(1.dp, HairlineStrong) else null,
                 modifier = Modifier.weight(1f)
             ) {
                 Text(
-                    text = mode.label.uppercase(),
-                    color = if (selected) AccentOnPrimary else TextSecondary,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.7.sp,
+                    text = mode.label,
+                    color = if (selected) TextPrimary else TextMuted,
+                    fontSize = 12.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .fillMaxWidth()
