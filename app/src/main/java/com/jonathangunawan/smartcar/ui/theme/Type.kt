@@ -10,28 +10,30 @@ val Typography = Typography(
     bodyLarge = TextStyle(
         fontFamily = FontFamily.Default,
         fontWeight = FontWeight.Normal,
-        fontSize = 15.sp,
-        lineHeight = 22.sp,
-        letterSpacing = 0.2.sp
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
+        letterSpacing = 0.sp
     ),
     labelSmall = TextStyle(
         fontFamily = FontFamily.Monospace,
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
-        lineHeight = 14.sp,
-        letterSpacing = 0.6.sp
+        lineHeight = 16.sp,
+        letterSpacing = 0.sp,
+        fontFeatureSettings = "tnum"
     )
 )
 
 val TelemetryValueStyle = TextStyle(
     fontFamily = FontFamily.Monospace,
-    fontWeight = FontWeight.Bold,
+    fontWeight = FontWeight.SemiBold,
     fontFeatureSettings = "tnum"
 )
 
 val TelemetryLabelStyle = TextStyle(
-    fontFamily = FontFamily.Monospace,
+    fontFamily = FontFamily.Default,
     fontWeight = FontWeight.Medium,
-    fontSize = 10.sp,
-    letterSpacing = 0.9.sp
+    fontSize = 11.sp,
+    lineHeight = 14.sp,
+    letterSpacing = 0.sp
 )
