@@ -87,6 +87,9 @@ class SmartCarViewModel(
     private var consecutiveWeakSignals = 0
     private var wasWeakAlertActive = false
     private var lastRangeAlertTtsAtMs = 0L
+    private var lastReportedVoiceError: String? = null
+    @Volatile
+    private var reportNextReconnectFailure = false
 
     init {
         networkSignalMonitor.start()
@@ -95,7 +98,18 @@ class SmartCarViewModel(
         observeVoiceInput()
         observeWebSocketTelemetry()
         observeAlertOutbox()
+        resumeOutboxIfPending()
         startTelemetryLoop()
+    }
+
+    private fun resumeOutboxIfPending() {
+        val coordinator = alertDeliveryCoordinator ?: return
+        viewModelScope.launch {
+            val stats = coordinator.outboxStats.value
+            if (stats.activeQueueCount > 0 || stats.deadLetterCount > 0) {
+                coordinator.flushPending(ignoreBackoffWindow = false)
+            }
+        }
     }
 
     private fun observeAlertOutbox() {
@@ -169,8 +183,19 @@ class SmartCarViewModel(
     private fun observeVoiceInput() {
         viewModelScope.launch {
             voiceRecognizer.state.collect { voiceState ->
+                val voiceErr = voiceState.errorMessage
+                if (voiceErr.isNullOrBlank()) {
+                    lastReportedVoiceError = null
+                } else if (voiceErr != lastReportedVoiceError && voiceErr != "Sesi suara dibatalkan.") {
+                    lastReportedVoiceError = voiceErr
+                    reportOperationalError(
+                        dedupKey = "voice_error:${voiceErr.hashCode()}",
+                        title = "Voice Recognition Gagal",
+                        detail = voiceErr
+                    )
+                }
                 _uiState.update { state ->
-                    val updatedResponse = voiceState.errorMessage ?: state.lastResponse
+                    val updatedResponse = voiceErr ?: state.lastResponse
                     state.copy(
                         isListening = voiceState.isListening,
                         partialTranscript = voiceState.partialTranscript,
@@ -365,6 +390,7 @@ class SmartCarViewModel(
 
                 result.fold(
                     onSuccess = { dto ->
+                        reportNextReconnectFailure = false
                         if (smartCarRepository.isWebSocketConnected?.value != true) {
                             applyTelemetryDto(dto, configuredUrl, WemosTransportMode.HTTP)
                         }
@@ -386,12 +412,21 @@ class SmartCarViewModel(
                                 quality = SignalQuality.NONE,
                                 ttsEnabled = _uiState.value.settings.ttsEnabled
                             )
+                            val shouldReportFailure = wasPreviouslyConnected || reportNextReconnectFailure
                             if (wasPreviouslyConnected) {
                                 cancelActiveMotionLoopsOnDisconnect()
+                            }
+                            if (shouldReportFailure) {
+                                reportNextReconnectFailure = false
                                 val lastDbm = _uiState.value.telemetry.signal.primaryDbm?.let { "$it dBm" } ?: "--"
+                                val title = if (wasPreviouslyConnected) {
+                                    "Wemos Terputus (Auto-Stop Aktif)"
+                                } else {
+                                    "Gagal Sambung ke Wemos"
+                                }
                                 reportOperationalError(
                                     dedupKey = "wemos_disconnect_s${connectionSessionId}_${targetUrl.hashCode()}",
-                                    title = "Wemos Terputus (Auto-Stop Aktif)",
+                                    title = title,
                                     detail = "Target: $targetUrl · Sinyal terakhir: $lastDbm · Error: ${err.message ?: "Timeout"}"
                                 )
                             }
@@ -483,6 +518,7 @@ class SmartCarViewModel(
 
     fun onRetryConnection() {
         consecutiveTelemetryFailures = 0
+        reportNextReconnectFailure = true
         startTelemetryLoop()
         smartCarRepository.ensureWebSocketConnected(effectiveWemosUrl(), forceRetry = true)
     }
@@ -629,6 +665,14 @@ class SmartCarViewModel(
                             lastResponse = resolution.voiceReply
                         )
                     }
+                    if (!resolution.fallbackReason.isNullOrBlank()) {
+                        val fbHash = "${trimmed.lowercase()}|${resolution.fallbackReason}".hashCode()
+                        reportOperationalError(
+                            dedupKey = "ai_fallback:$fbHash",
+                            title = "LLM Gagal (Fallback ke ML Offline)",
+                            detail = "Input: \"${trimmed.take(80)}\" · Penyebab: ${resolution.fallbackReason}"
+                        )
+                    }
 
                     val steps = resolution.narratedSteps.ifEmpty {
                         resolution.actions.map { ActionStep(it, "") }
@@ -754,7 +798,14 @@ class SmartCarViewModel(
         manualHoldJob = viewModelScope.launch {
             val url = effectiveWemosUrl()
             val invert = _uiState.value.settings.invertSteering
-            smartCarRepository.sendManualMoveHold(url, direction, invertSteering = invert)
+            val initialRes = smartCarRepository.sendManualMoveHold(url, direction, invertSteering = invert)
+            if (initialRes.isFailure) {
+                reportOperationalError(
+                    dedupKey = "manual_move_${direction.name.lowercase()}",
+                    title = "Kontrol Manual Gagal",
+                    detail = "Arah: ${direction.displayLabel} · Target: $url · Error: ${initialRes.exceptionOrNull()?.message ?: "Wemos tidak terjangkau"}"
+                )
+            }
             while (isActive && activeHoldDirection == direction) {
                 delay(450L)
                 if (!isActive || activeHoldDirection != direction) break
@@ -797,7 +848,15 @@ class SmartCarViewModel(
             )
         }
         viewModelScope.launch {
-            smartCarRepository.emergencyStop(effectiveWemosUrl())
+            val url = effectiveWemosUrl()
+            val res = smartCarRepository.emergencyStop(url)
+            if (res.isFailure) {
+                reportOperationalError(
+                    dedupKey = "manual_stop",
+                    title = "Perintah Stop Gagal",
+                    detail = "Target: $url · Error: ${res.exceptionOrNull()?.message ?: "Wemos tidak terjangkau"}"
+                )
+            }
         }
     }
 
@@ -814,7 +873,15 @@ class SmartCarViewModel(
             )
         }
         viewModelScope.launch {
-            smartCarRepository.setMode(effectiveWemosUrl(), mode)
+            val url = effectiveWemosUrl()
+            val res = smartCarRepository.setMode(url, mode)
+            if (res.isFailure) {
+                reportOperationalError(
+                    dedupKey = "manual_mode_${mode.name.lowercase()}",
+                    title = "Ubah Mode Gagal",
+                    detail = "Mode: ${mode.label} · Target: $url · Error: ${res.exceptionOrNull()?.message ?: "Wemos tidak terjangkau"}"
+                )
+            }
         }
     }
 
@@ -831,14 +898,30 @@ class SmartCarViewModel(
             )
         }
         viewModelScope.launch {
-            smartCarRepository.setSpeed(effectiveWemosUrl(), pwm)
+            val url = effectiveWemosUrl()
+            val res = smartCarRepository.setSpeed(url, pwm)
+            if (res.isFailure) {
+                reportOperationalError(
+                    dedupKey = "manual_speed",
+                    title = "Ubah Kecepatan Gagal",
+                    detail = "PWM: $pwm · Target: $url · Error: ${res.exceptionOrNull()?.message ?: "Wemos tidak terjangkau"}"
+                )
+            }
         }
     }
 
     fun onToggleLamp(on: Boolean) {
         _uiState.update { it.copy(telemetry = it.telemetry.copy(lampOn = on)) }
         viewModelScope.launch {
-            smartCarRepository.setLight(effectiveWemosUrl(), on)
+            val url = effectiveWemosUrl()
+            val res = smartCarRepository.setLight(url, on)
+            if (res.isFailure) {
+                reportOperationalError(
+                    dedupKey = "manual_lamp",
+                    title = "Kontrol Lampu Gagal",
+                    detail = "Status: ${if (on) "Nyala" else "Mati"} · Target: $url · Error: ${res.exceptionOrNull()?.message ?: "Wemos tidak terjangkau"}"
+                )
+            }
         }
     }
 
@@ -855,10 +938,13 @@ class SmartCarViewModel(
         val normalized = draftSettings.normalized()
         viewModelScope.launch {
             settingsRepository.updateSettings(normalized)
-            _uiState.update { it.copy(settings = normalized, twilioTestStatus = "Mengirim tes ke Twilio...") }
+            _uiState.update { it.copy(settings = normalized, twilioTestStatus = "Mengirim & memverifikasi ke Twilio...") }
             val outcomeMsg = when (val outcome = coordinator.sendTestAlert()) {
-                is AlertTestOutcome.Delivered -> "Terkirim ke WhatsApp Twilio!"
-                is AlertTestOutcome.QueuedForRetry -> "Masuk antrean Outbox (retry otomatis): ${outcome.reason}"
+                is AlertTestOutcome.Delivered -> "Terkirim dan dikonfirmasi WhatsApp Twilio"
+                is AlertTestOutcome.Verifying ->
+                    "Diterima antrean Twilio (${outcome.sid.take(10)}), sedang cek delivery di Outbox..."
+                is AlertTestOutcome.QueuedForRetry ->
+                    "Gagal kirim (${outcome.reason}) · Masuk Outbox retry otomatis tiap 30 dtk"
                 is AlertTestOutcome.ConfigError -> outcome.reason
             }
             _uiState.update { it.copy(twilioTestStatus = outcomeMsg) }
@@ -871,7 +957,7 @@ class SmartCarViewModel(
             _uiState.update { it.copy(twilioTestStatus = "Mengirim ulang antrean...") }
             val msg = when (coordinator.retryAllNow()) {
                 FlushOutcome.DONE -> "Antrean Outbox diproses selesai"
-                FlushOutcome.NEEDS_RETRY -> "Masih gagal, terus dicoba ulang maks tiap 60 detik"
+                FlushOutcome.NEEDS_RETRY -> "Masih gagal, terus dicoba ulang tiap 30 detik"
                 FlushOutcome.SKIPPED -> "Aktifkan alert & lengkapi konfigurasi Twilio dulu"
             }
             _uiState.update { it.copy(twilioTestStatus = msg) }

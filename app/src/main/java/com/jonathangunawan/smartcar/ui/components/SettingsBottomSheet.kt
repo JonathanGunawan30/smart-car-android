@@ -480,7 +480,7 @@ fun SettingsSheetContent(
                         ) {
                             Text(
                                 text = if (outboxStats.activeQueueCount > 0) {
-                                    "Outbox: ${outboxStats.activeQueueCount} antrean (retry maks 60 dtk) · ${outboxStats.sentCount} terkirim"
+                                    "Outbox: ${outboxStats.activeQueueCount} antrean (retry tiap 30 dtk) · ${outboxStats.sentCount} terkirim"
                                 } else {
                                     "Outbox: ${outboxStats.sentCount} terkirim"
                                 },
@@ -786,7 +786,7 @@ private fun OutboxInspectorColumn(
 
     val schedulerBanner = when {
         outboxStats.activeQueueCount > 0 ->
-            "Scheduler aktif · ${outboxStats.activeQueueCount} antrean (retry maks 60 dtk)"
+            "Scheduler aktif · ${outboxStats.activeQueueCount} antrean (retry tiap 30 dtk)"
         outboxStats.sentCount > 0 ->
             "Scheduler standby · Semua pesan terkirim (${outboxStats.sentCount})"
         else ->
@@ -798,7 +798,7 @@ private fun OutboxInspectorColumn(
         else -> TextSecondary
     }
 
-    val timeFormatter = remember { SimpleDateFormat("dd MMM HH:mm:ss", Locale.getDefault()) }
+    val timeFormatter = remember { SimpleDateFormat(AlertOutboxRecord.TIMESTAMP_PATTERN, Locale.getDefault()) }
 
     LazyColumn(
         modifier = Modifier.fillMaxWidth(),
@@ -927,6 +927,7 @@ private fun OutboxRecordCard(
     modifier: Modifier = Modifier
 ) {
     val isSent = record.status == AlertDeliveryStatus.SENT
+    val isVerifying = record.status == AlertDeliveryStatus.VERIFYING
     val isRetrying = record.status == AlertDeliveryStatus.RETRYING ||
         record.status == AlertDeliveryStatus.DEAD_LETTER
 
@@ -937,13 +938,22 @@ private fun OutboxRecordCard(
     }
     val statusBadge = when {
         isSent -> "Terkirim"
+        isVerifying -> "Cek status Twilio"
         isRetrying -> "Retry ke-${record.attemptCount + 1}"
         else -> "Menunggu"
     }
 
     val schedulerNote = when {
         isSent ->
-            "Terkirim ke WhatsApp Twilio (percobaan ke-${record.attemptCount + 1}) · ${timeFormatter.format(Date(record.updatedAtMs))}"
+            "Dikonfirmasi terkirim via Twilio (percobaan ke-${record.attemptCount + 1}) · ${timeFormatter.format(Date(record.updatedAtMs))}"
+        isVerifying -> {
+            val secLeft = ((record.nextRetryAtMs - nowMs) / 1000L).coerceAtLeast(0L)
+            if (secLeft > 0L) {
+                "Diterima antrean Twilio · Verifikasi status delivery dalam ${secLeft} dtk"
+            } else {
+                "Diterima antrean Twilio · Memeriksa status ke server Twilio"
+            }
+        }
         isRetrying -> {
             val secLeft = ((record.nextRetryAtMs - nowMs) / 1000L).coerceAtLeast(0L)
             if (secLeft > 0L) {
@@ -1019,7 +1029,11 @@ private fun OutboxRecordCard(
 
             if (!record.lastError.isNullOrBlank() && !isSent) {
                 Text(
-                    text = "Error terakhir: ${record.lastError}",
+                    text = if (isVerifying) {
+                        "Info Twilio: ${record.lastError}"
+                    } else {
+                        "Error terakhir: ${record.lastError}"
+                    },
                     color = TextMuted,
                     fontSize = 11.sp
                 )
