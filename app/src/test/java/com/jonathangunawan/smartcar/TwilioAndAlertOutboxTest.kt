@@ -4,6 +4,7 @@ import com.jonathangunawan.smartcar.data.local.AlertOutboxStore
 import com.jonathangunawan.smartcar.data.remote.TwilioDeliveryException
 import com.jonathangunawan.smartcar.data.remote.TwilioWhatsAppClient
 import com.jonathangunawan.smartcar.data.repository.AlertDeliveryCoordinator
+import com.jonathangunawan.smartcar.data.repository.AlertTestOutcome
 import com.jonathangunawan.smartcar.data.repository.FlushOutcome
 import com.jonathangunawan.smartcar.domain.model.AlertChannel
 import com.jonathangunawan.smartcar.domain.model.AlertDeliveryStatus
@@ -86,10 +87,31 @@ class TwilioAndAlertOutboxTest {
         server.enqueue(MockResponse().setResponseCode(401).setBody("""{"code":20003,"message":"Authenticate"}"""))
         val err401 = client.sendWhatsAppMessage(settings, "T", "B").exceptionOrNull() as TwilioDeliveryException
         assertFalse(err401.isRetryable)
+
+        // 4. Null error_code / error_message parsing + fetchMessageStatus 63015 async failure detection
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"sid":"SM_NULL","status":"delivered","error_code":null,"error_message":null}"""
+            )
+        )
+        val deliveredRes = client.fetchMessageStatus(settings, "SM_NULL").getOrThrow()
+        assertTrue(deliveredRes.isConfirmedDelivered)
+        assertFalse(deliveredRes.isTerminalFailure)
+        assertEquals(null, deliveredRes.errorMessage)
+
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"sid":"SM_63015","status":"failed","error_code":63015,"error_message":"Channel Sandbox can only send messages to phone numbers that have joined the Sandbox"}"""
+            )
+        )
+        val sandboxOffRes = client.fetchMessageStatus(settings, "SM_63015").getOrThrow()
+        assertTrue(sandboxOffRes.isTerminalFailure)
+        assertEquals(63015, sandboxOffRes.errorCode)
+        assertTrue(TwilioWhatsAppClient.formatDeliveryFailureReason(sandboxOffRes).contains("63015"))
     }
 
     @Test
-    fun alertDeliveryCoordinator_capsBackoffAt60SecondsNeverDiesAndRecovers() = runTest {
+    fun alertDeliveryCoordinator_usesFixed30SecondIntervalNeverDiesAndRecovers() = runTest {
         var nowMs = 1_000_000L
         val scheduledDelays = mutableListOf<Long>()
         val store = InMemoryAlertOutboxStore()
@@ -101,55 +123,50 @@ class TwilioAndAlertOutboxTest {
             scheduleBackgroundFlush = { delayMs, _ -> scheduledDelays.add(delayMs) },
             timeProvider = { nowMs },
             dedupCooldownMs = 60_000L,
-            enableForegroundRetryLoop = false
+            enableForegroundRetryLoop = false,
+            statusPollDelaysMs = listOf(0L)
         )
 
-        // Attempt 1 fails -> delay 10s
+        // Attempt 1 fails -> fixed delay 30s
         server.enqueue(MockResponse().setResponseCode(500).setBody("""{"message":"Twilio down"}"""))
         val enqueued = coordinator.reportError("wemos_disconnect", "Wemos Terputus", "RSSI -85 dBm")
         assertTrue(enqueued)
-        assertEquals(listOf(10_000L), scheduledDelays)
+        assertEquals(listOf(30_000L), scheduledDelays)
         assertEquals(1, store.stats.value.retryingCount)
         assertEquals(0, store.stats.value.deadLetterCount)
+
+        // Flushing BEFORE 30s elapses (e.g. at +15s like WorkManager check) must NOT trigger early send
+        nowMs += 15_000L
+        assertEquals(FlushOutcome.NEEDS_RETRY, coordinator.flushPending(ignoreBackoffWindow = false))
+        assertEquals(1, server.requestCount)
+        assertEquals(15_000L, scheduledDelays.last())
 
         // Duplicate error inside 60s cooldown is suppressed
-        nowMs += 5_000L
         assertFalse(coordinator.reportError("wemos_disconnect", "Wemos Terputus", "RSSI -86 dBm"))
 
-        // Attempt 2 (at +10s) fails -> delay 20s
-        nowMs += 10_000L
+        // Attempt 2 (at remaining +15s = 30s total) fails -> still fixed 30s
+        nowMs += 15_000L
         server.enqueue(MockResponse().setResponseCode(502).setBody("""{"message":"Bad gateway"}"""))
         assertEquals(FlushOutcome.NEEDS_RETRY, coordinator.flushPending())
-        assertEquals(20_000L, scheduledDelays.last())
+        assertEquals(30_000L, scheduledDelays.last())
 
-        // Attempt 3 (at +20s) fails -> delay 40s
-        nowMs += 20_000L
+        // Attempt 3 & 4 (including 401/503) -> ALWAYS fixed 30s & NEVER enters DEAD_LETTER
+        nowMs += 30_000L
         server.enqueue(MockResponse().setResponseCode(503).setBody("""{"message":"Unavailable"}"""))
         assertEquals(FlushOutcome.NEEDS_RETRY, coordinator.flushPending())
-        assertEquals(40_000L, scheduledDelays.last())
+        assertEquals(30_000L, scheduledDelays.last())
 
-        // Attempt 4 (at +40s) fails -> capped at 60s
-        nowMs += 40_000L
-        server.enqueue(MockResponse().setResponseCode(500).setBody("""{"message":"Still down"}"""))
-        assertEquals(FlushOutcome.NEEDS_RETRY, coordinator.flushPending())
-        assertEquals(60_000L, scheduledDelays.last())
-
-        // Attempt 5 & 6 (including 401/500) -> STILL capped at 60s & NEVER enters DEAD_LETTER
-        nowMs += 60_000L
+        nowMs += 30_000L
         server.enqueue(MockResponse().setResponseCode(401).setBody("""{"message":"Auth temporarily bad"}"""))
         assertEquals(FlushOutcome.NEEDS_RETRY, coordinator.flushPending())
-        assertEquals(60_000L, scheduledDelays.last())
-
-        nowMs += 60_000L
-        server.enqueue(MockResponse().setResponseCode(500).setBody("""{"message":"Still down"}"""))
-        assertEquals(FlushOutcome.NEEDS_RETRY, coordinator.flushPending())
-        assertEquals(60_000L, scheduledDelays.last())
+        assertEquals(30_000L, scheduledDelays.last())
         assertEquals(1, store.stats.value.retryingCount)
         assertEquals(0, store.stats.value.deadLetterCount)
 
-        // Finally Twilio recovers (at +60s) -> delivers cleanly
-        nowMs += 60_000L
+        // Finally Twilio recovers (at +30s) -> POST queued, then GET confirms delivered
+        nowMs += 30_000L
         server.enqueue(MockResponse().setResponseCode(201).setBody("""{"sid":"SM789","status":"queued"}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"sid":"SM789","status":"delivered","error_code":null}"""))
         assertEquals(FlushOutcome.DONE, coordinator.flushPending())
         assertEquals(0, store.stats.value.activeQueueCount)
         assertEquals(0, store.stats.value.deadLetterCount)
@@ -168,16 +185,19 @@ class TwilioAndAlertOutboxTest {
             scheduleBackgroundFlush = { _, _ -> },
             timeProvider = { nowMs },
             dedupCooldownMs = 5_000L,
-            enableForegroundRetryLoop = false
+            enableForegroundRetryLoop = false,
+            statusPollDelaysMs = listOf(0L)
         )
 
         server.enqueue(MockResponse().setResponseCode(201).setBody("""{"sid":"SM1","status":"queued"}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"sid":"SM1","status":"delivered"}"""))
         assertTrue(coordinator.reportError("ai_failed:case1", "AI Command Gagal", "Input: tes 1"))
 
         nowMs += 3_000L
         assertFalse(coordinator.reportError("ai_failed:case1", "AI Command Gagal", "Input: tes 1"))
 
         server.enqueue(MockResponse().setResponseCode(201).setBody("""{"sid":"SM2","status":"queued"}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"sid":"SM2","status":"delivered"}"""))
         assertTrue(coordinator.reportError("ai_failed:case2", "AI Command Gagal", "Input: tes 2"))
         assertEquals(2, store.stats.value.sentCount)
         assertEquals(2, coordinator.outboxRecords.value.size)
@@ -185,9 +205,166 @@ class TwilioAndAlertOutboxTest {
         nowMs += 3_000L
         // After > 5s from case1 (6s total), same dedupKey is allowed again
         server.enqueue(MockResponse().setResponseCode(201).setBody("""{"sid":"SM3","status":"queued"}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"sid":"SM3","status":"delivered"}"""))
         assertTrue(coordinator.reportError("ai_failed:case1", "AI Command Gagal", "Input: tes 1"))
         assertEquals(3, coordinator.clearSentHistory())
         assertEquals(0, coordinator.outboxRecords.value.size)
+    }
+
+    @Test
+    fun alertDeliveryCoordinator_detectsAsyncSandbox63015AndRetriesOnceSandboxRejoined() = runTest {
+        var nowMs = 3_000_000L
+        val scheduledDelays = mutableListOf<Long>()
+        val store = InMemoryAlertOutboxStore()
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val coordinator = AlertDeliveryCoordinator(
+            outboxStore = store,
+            twilioClient = TwilioWhatsAppClient(defaultBaseUrl = baseUrl),
+            settingsProvider = { sampleTwilioSettings() },
+            scheduleBackgroundFlush = { delayMs, _ -> scheduledDelays.add(delayMs) },
+            timeProvider = { nowMs },
+            dedupCooldownMs = 5_000L,
+            enableForegroundRetryLoop = false,
+            statusPollDelaysMs = listOf(0L)
+        )
+
+        // User left Twilio Sandbox: POST returns 201 queued, then GET reveals failed 63015
+        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"sid":"SM_OFF_1","status":"queued"}"""))
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"sid":"SM_OFF_1","status":"failed","error_code":63015,"error_message":"Channel Sandbox can only send messages to phone numbers that have joined the Sandbox"}"""
+            )
+        )
+
+        val outcome = coordinator.sendTestAlert()
+        assertTrue(outcome is AlertTestOutcome.QueuedForRetry)
+        assertTrue((outcome as AlertTestOutcome.QueuedForRetry).reason.contains("63015"))
+        assertEquals(0, store.stats.value.sentCount)
+        assertEquals(1, store.stats.value.retryingCount)
+        assertEquals(listOf(30_000L), scheduledDelays)
+        // twilioSid must be cleared on failure so next retry sends a fresh POST
+        assertEquals(null, coordinator.outboxRecords.value.single().twilioSid)
+
+        // User rejoins Sandbox and scheduler wakes up after 30s -> re-POST succeeds & confirms delivered
+        nowMs += 30_000L
+        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"sid":"SM_ON_2","status":"queued"}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"sid":"SM_ON_2","status":"delivered","error_code":null}"""))
+
+        assertEquals(FlushOutcome.DONE, coordinator.flushPending())
+        assertEquals(1, store.stats.value.sentCount)
+        assertEquals(0, store.stats.value.activeQueueCount)
+    }
+
+    @Test
+    fun alertDeliveryCoordinator_verifiesDelayedUndeliveredWithoutDuplicatePost() = runTest {
+        var nowMs = 4_000_000L
+        val store = InMemoryAlertOutboxStore()
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val coordinator = AlertDeliveryCoordinator(
+            outboxStore = store,
+            twilioClient = TwilioWhatsAppClient(defaultBaseUrl = baseUrl),
+            settingsProvider = { sampleTwilioSettings() },
+            scheduleBackgroundFlush = { _, _ -> },
+            timeProvider = { nowMs },
+            dedupCooldownMs = 5_000L,
+            enableForegroundRetryLoop = false,
+            statusPollDelaysMs = listOf(0L)
+        )
+
+        // Initial POST & immediate GET both report "sent" (Meta hasn't rejected yet)
+        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"sid":"SM_WAIT","status":"queued"}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"sid":"SM_WAIT","status":"sent","error_code":null}"""))
+
+        val outcome = coordinator.sendTestAlert()
+        assertTrue(outcome is AlertTestOutcome.Verifying)
+        assertEquals(1, store.stats.value.verifyingCount)
+        assertEquals(0, store.stats.value.sentCount)
+        assertEquals(2, server.requestCount)
+
+        // 5s later, coordinator runs GET (NO duplicate POST!) and catches delayed undelivered 63015
+        nowMs += AlertDeliveryCoordinator.VERIFY_POLL_DELAY_MS
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"sid":"SM_WAIT","status":"undelivered","error_code":63015,"error_message":"Not joined"}"""
+            )
+        )
+        assertEquals(FlushOutcome.NEEDS_RETRY, coordinator.flushPending())
+        assertEquals(3, server.requestCount)
+        val verificationReq = server.takeRequest()
+        assertEquals("POST", verificationReq.method)
+        server.takeRequest() // initial inline GET
+        val delayedGetReq = server.takeRequest()
+        assertEquals("GET", delayedGetReq.method)
+        assertTrue(delayedGetReq.path!!.endsWith("/Messages/SM_WAIT.json"))
+
+        assertEquals(AlertDeliveryStatus.RETRYING, coordinator.outboxRecords.value.single().status)
+        assertEquals(null, coordinator.outboxRecords.value.single().twilioSid)
+
+        // Wait fixed 30s interval, then Sandbox is active -> fresh POST delivers
+        nowMs += AlertDeliveryCoordinator.FIXED_RETRY_INTERVAL_MS
+        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"sid":"SM_RECOVER","status":"queued"}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"sid":"SM_RECOVER","status":"delivered"}"""))
+        assertEquals(FlushOutcome.DONE, coordinator.flushPending())
+        assertEquals(1, store.stats.value.sentCount)
+        assertEquals(AlertDeliveryStatus.SENT, coordinator.outboxRecords.value.single().status)
+    }
+
+    @Test
+    fun alertDeliveryCoordinator_retainsMultipleQueuedErrorsAndDeliversAllWithoutEarlyFlush() = runTest {
+        var nowMs = 5_000_000L
+        val store = InMemoryAlertOutboxStore()
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val coordinator = AlertDeliveryCoordinator(
+            outboxStore = store,
+            twilioClient = TwilioWhatsAppClient(defaultBaseUrl = baseUrl),
+            settingsProvider = { sampleTwilioSettings() },
+            scheduleBackgroundFlush = { _, _ -> },
+            timeProvider = { nowMs },
+            dedupCooldownMs = AlertDeliveryCoordinator.DEFAULT_DEDUP_COOLDOWN_MS,
+            enableForegroundRetryLoop = false,
+            statusPollDelaysMs = listOf(0L)
+        )
+
+        // Create 3 distinct errors back-to-back within seconds while Sandbox is disabled
+        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"sid":"SM_E1","status":"queued"}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"sid":"SM_E1","status":"failed","error_code":63015}"""))
+        assertTrue(coordinator.reportError("wemos_disconnect_s1", "Wemos Terputus", "Timeout"))
+
+        nowMs += 1_000L
+        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"sid":"SM_E2","status":"queued"}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"sid":"SM_E2","status":"failed","error_code":63015}"""))
+        assertTrue(coordinator.reportError("manual_move_forward", "Kontrol Manual Gagal", "Maju gagal"))
+
+        nowMs += 1_000L
+        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"sid":"SM_E3","status":"queued"}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"sid":"SM_E3","status":"failed","error_code":63015}"""))
+        assertTrue(coordinator.reportError("ai_fallback:123", "LLM Gagal", "Host tidak terjangkau"))
+
+        assertEquals(3, coordinator.outboxRecords.value.size)
+        assertTrue(
+            coordinator.outboxRecords.value.all {
+                Regex("Waktu: \\d{2} .+ \\d{4} \\d{2}:\\d{2}:\\d{2}").containsMatchIn(it.body)
+            }
+        )
+        assertEquals(3, store.stats.value.retryingCount)
+        assertEquals(0, store.stats.value.sentCount)
+
+        // Early flush at +20s must NOT send any of the 3 messages prematurely
+        nowMs += 20_000L
+        assertEquals(FlushOutcome.NEEDS_RETRY, coordinator.flushPending(ignoreBackoffWindow = false))
+        assertEquals(3, store.stats.value.retryingCount)
+        assertEquals(0, store.stats.value.sentCount)
+
+        // Advance past all 30s windows (+12s more) and recover Twilio -> all 3 deliver
+        nowMs += 12_000L
+        repeat(3) { idx ->
+            server.enqueue(MockResponse().setResponseCode(201).setBody("""{"sid":"SM_OK_$idx","status":"queued"}"""))
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"sid":"SM_OK_$idx","status":"delivered"}"""))
+        }
+        assertEquals(FlushOutcome.DONE, coordinator.flushPending(ignoreBackoffWindow = false))
+        assertEquals(0, store.stats.value.activeQueueCount)
+        assertEquals(3, store.stats.value.sentCount)
+        assertTrue(coordinator.outboxRecords.value.all { it.status == AlertDeliveryStatus.SENT })
     }
 
     private fun sampleTwilioSettings(): AppSettings = AppSettings(
@@ -241,6 +418,28 @@ class TwilioAndAlertOutboxTest {
             refresh()
         }
 
+        override fun markAwaitingConfirmation(
+            id: Long,
+            twilioSid: String,
+            sidCreatedAtMs: Long,
+            nextCheckAtMs: Long,
+            note: String,
+            nowMs: Long
+        ) {
+            val idx = rows.indexOfFirst { it.id == id }
+            if (idx >= 0) {
+                rows[idx] = rows[idx].copy(
+                    status = AlertDeliveryStatus.VERIFYING,
+                    twilioSid = twilioSid,
+                    twilioSidCreatedAtMs = sidCreatedAtMs,
+                    nextRetryAtMs = nextCheckAtMs,
+                    lastError = note,
+                    updatedAtMs = nowMs
+                )
+            }
+            refresh()
+        }
+
         override fun markFailedAttempt(
             id: Long,
             attemptCount: Int,
@@ -256,6 +455,8 @@ class TwilioAndAlertOutboxTest {
                     attemptCount = attemptCount,
                     nextRetryAtMs = nextRetryAtMs,
                     lastError = error,
+                    twilioSid = null,
+                    twilioSidCreatedAtMs = 0L,
                     updatedAtMs = nowMs
                 )
             }
@@ -266,9 +467,10 @@ class TwilioAndAlertOutboxTest {
             var count = 0
             for (i in rows.indices) {
                 if (rows[i].status != AlertDeliveryStatus.SENT) {
+                    val hasSid = !rows[i].twilioSid.isNullOrBlank()
                     rows[i] = rows[i].copy(
-                        status = AlertDeliveryStatus.PENDING,
-                        attemptCount = 0,
+                        status = if (hasSid) AlertDeliveryStatus.VERIFYING else AlertDeliveryStatus.PENDING,
+                        attemptCount = if (hasSid) rows[i].attemptCount else 0,
                         nextRetryAtMs = 0L,
                         updatedAtMs = nowMs
                     )
@@ -299,6 +501,7 @@ class TwilioAndAlertOutboxTest {
             )
             _stats.value = AlertOutboxStats(
                 pendingCount = rows.count { it.status == AlertDeliveryStatus.PENDING },
+                verifyingCount = rows.count { it.status == AlertDeliveryStatus.VERIFYING },
                 retryingCount = rows.count { it.status == AlertDeliveryStatus.RETRYING },
                 deadLetterCount = rows.count { it.status == AlertDeliveryStatus.DEAD_LETTER },
                 sentCount = rows.count { it.status == AlertDeliveryStatus.SENT },
