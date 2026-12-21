@@ -6,7 +6,6 @@ import com.jonathangunawan.smartcar.domain.model.AppSettings
 import com.jonathangunawan.smartcar.domain.model.ClausePrediction
 import com.jonathangunawan.smartcar.domain.model.CommandResolution
 import com.jonathangunawan.smartcar.domain.parser.ActionParameterExtractor
-import com.jonathangunawan.smartcar.domain.parser.ClauseSplitter
 
 class OfflineCommandProcessor(
     private val classifier: IntentClassifier
@@ -17,23 +16,22 @@ class OfflineCommandProcessor(
         settings: AppSettings = AppSettings(),
         fallbackReason: String? = null
     ): CommandResolution.Executed {
-        val clauses = ClauseSplitter.split(commandText)
+        val spans = classifier.predictSequence(commandText)
         val debugSteps = mutableListOf<ClausePrediction>()
         val narratedSteps = mutableListOf<ActionStep>()
 
-        for (clause in clauses) {
-            val prediction = classifier.predict(clause)
-            val action = ActionParameterExtractor.extract(prediction.intent, clause, settings)
+        for (span in spans) {
+            val action = ActionParameterExtractor.extract(span.intent, span.spanText, settings)
             debugSteps.add(
                 ClausePrediction(
-                    clause = clause,
-                    intent = prediction.intent,
-                    confidence = prediction.confidence,
+                    clause = span.spanText,
+                    intent = span.intent,
+                    confidence = span.confidence,
                     action = action
                 )
             )
             if (action != null) {
-                narratedSteps.add(ActionParameterExtractor.toNarratedStep(action, clause))
+                narratedSteps.add(ActionParameterExtractor.toNarratedStep(action, span.spanText))
             }
         }
 
