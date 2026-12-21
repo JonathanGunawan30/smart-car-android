@@ -21,6 +21,14 @@ interface AlertOutboxStore {
     fun getDueRecords(nowMs: Long, limit: Int = 20): List<AlertOutboxRecord>
     fun getEarliestNextRetryAtMs(): Long?
     fun markSent(id: Long, nowMs: Long)
+    fun markAwaitingConfirmation(
+        id: Long,
+        twilioSid: String,
+        sidCreatedAtMs: Long,
+        nextCheckAtMs: Long,
+        note: String,
+        nowMs: Long
+    )
     fun markFailedAttempt(
         id: Long,
         attemptCount: Int,
@@ -66,6 +74,8 @@ class SqliteAlertOutboxStore(context: Context) :
                 $COL_ATTEMPTS INTEGER NOT NULL DEFAULT 0,
                 $COL_NEXT_RETRY INTEGER NOT NULL DEFAULT 0,
                 $COL_LAST_ERROR TEXT,
+                $COL_TWILIO_SID TEXT,
+                $COL_SID_CREATED_AT INTEGER NOT NULL DEFAULT 0,
                 $COL_CREATED_AT INTEGER NOT NULL,
                 $COL_UPDATED_AT INTEGER NOT NULL
             )
@@ -76,8 +86,10 @@ class SqliteAlertOutboxStore(context: Context) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        db.execSQL("DROP TABLE IF EXISTS $TABLE_OUTBOX")
-        onCreate(db)
+        if (oldVersion < 2) {
+            db.execSQL("ALTER TABLE $TABLE_OUTBOX ADD COLUMN $COL_TWILIO_SID TEXT")
+            db.execSQL("ALTER TABLE $TABLE_OUTBOX ADD COLUMN $COL_SID_CREATED_AT INTEGER NOT NULL DEFAULT 0")
+        }
     }
 
     override fun enqueue(record: AlertOutboxRecord): Long = synchronized(dbLock) {
@@ -92,6 +104,8 @@ class SqliteAlertOutboxStore(context: Context) :
             put(COL_ATTEMPTS, record.attemptCount)
             put(COL_NEXT_RETRY, record.nextRetryAtMs)
             put(COL_LAST_ERROR, record.lastError)
+            put(COL_TWILIO_SID, record.twilioSid)
+            put(COL_SID_CREATED_AT, record.twilioSidCreatedAtMs)
             put(COL_CREATED_AT, record.createdAtMs)
             put(COL_UPDATED_AT, record.updatedAtMs)
         }
@@ -117,7 +131,8 @@ class SqliteAlertOutboxStore(context: Context) :
         db.rawQuery(
             """
             SELECT $COL_ID, $COL_DEDUP_KEY, $COL_CHANNEL, $COL_SEVERITY, $COL_TITLE, $COL_BODY,
-                   $COL_STATUS, $COL_ATTEMPTS, $COL_NEXT_RETRY, $COL_LAST_ERROR, $COL_CREATED_AT, $COL_UPDATED_AT
+                   $COL_STATUS, $COL_ATTEMPTS, $COL_NEXT_RETRY, $COL_LAST_ERROR, $COL_TWILIO_SID,
+                   $COL_SID_CREATED_AT, $COL_CREATED_AT, $COL_UPDATED_AT
             FROM $TABLE_OUTBOX
             WHERE $COL_STATUS != ? AND $COL_NEXT_RETRY <= ?
             ORDER BY $COL_CREATED_AT ASC
@@ -158,6 +173,27 @@ class SqliteAlertOutboxStore(context: Context) :
         publishSnapshotsLocked(db)
     }
 
+    override fun markAwaitingConfirmation(
+        id: Long,
+        twilioSid: String,
+        sidCreatedAtMs: Long,
+        nextCheckAtMs: Long,
+        note: String,
+        nowMs: Long
+    ) = synchronized(dbLock) {
+        val db = writableDatabase
+        val values = ContentValues().apply {
+            put(COL_STATUS, AlertDeliveryStatus.VERIFYING.id)
+            put(COL_TWILIO_SID, twilioSid)
+            put(COL_SID_CREATED_AT, sidCreatedAtMs)
+            put(COL_NEXT_RETRY, nextCheckAtMs)
+            put(COL_LAST_ERROR, note.take(240))
+            put(COL_UPDATED_AT, nowMs)
+        }
+        db.update(TABLE_OUTBOX, values, "$COL_ID = ?", arrayOf(id.toString()))
+        publishSnapshotsLocked(db)
+    }
+
     override fun markFailedAttempt(
         id: Long,
         attemptCount: Int,
@@ -175,6 +211,8 @@ class SqliteAlertOutboxStore(context: Context) :
             put(COL_ATTEMPTS, attemptCount)
             put(COL_NEXT_RETRY, nextRetryAtMs)
             put(COL_LAST_ERROR, error.take(240))
+            putNull(COL_TWILIO_SID)
+            put(COL_SID_CREATED_AT, 0L)
             put(COL_UPDATED_AT, nowMs)
         }
         db.update(TABLE_OUTBOX, values, "$COL_ID = ?", arrayOf(id.toString()))
@@ -183,20 +221,31 @@ class SqliteAlertOutboxStore(context: Context) :
 
     override fun retryDeadLetters(nowMs: Long): Int = synchronized(dbLock) {
         val db = writableDatabase
-        val values = ContentValues().apply {
+        val resetSendValues = ContentValues().apply {
             put(COL_STATUS, AlertDeliveryStatus.PENDING.id)
             put(COL_ATTEMPTS, 0)
             put(COL_NEXT_RETRY, 0L)
             put(COL_UPDATED_AT, nowMs)
         }
-        val count = db.update(
+        val countSend = db.update(
             TABLE_OUTBOX,
-            values,
-            "$COL_STATUS != ?",
+            resetSendValues,
+            "$COL_STATUS != ? AND $COL_TWILIO_SID IS NULL",
+            arrayOf(AlertDeliveryStatus.SENT.id)
+        )
+        val resetVerifyValues = ContentValues().apply {
+            put(COL_STATUS, AlertDeliveryStatus.VERIFYING.id)
+            put(COL_NEXT_RETRY, 0L)
+            put(COL_UPDATED_AT, nowMs)
+        }
+        val countVerify = db.update(
+            TABLE_OUTBOX,
+            resetVerifyValues,
+            "$COL_STATUS != ? AND $COL_TWILIO_SID IS NOT NULL",
             arrayOf(AlertDeliveryStatus.SENT.id)
         )
         publishSnapshotsLocked(db)
-        count
+        countSend + countVerify
     }
 
     override fun clearSent(): Int = synchronized(dbLock) {
@@ -231,7 +280,8 @@ class SqliteAlertOutboxStore(context: Context) :
         db.rawQuery(
             """
             SELECT $COL_ID, $COL_DEDUP_KEY, $COL_CHANNEL, $COL_SEVERITY, $COL_TITLE, $COL_BODY,
-                   $COL_STATUS, $COL_ATTEMPTS, $COL_NEXT_RETRY, $COL_LAST_ERROR, $COL_CREATED_AT, $COL_UPDATED_AT
+                   $COL_STATUS, $COL_ATTEMPTS, $COL_NEXT_RETRY, $COL_LAST_ERROR, $COL_TWILIO_SID,
+                   $COL_SID_CREATED_AT, $COL_CREATED_AT, $COL_UPDATED_AT
             FROM $TABLE_OUTBOX
             ORDER BY CASE WHEN $COL_STATUS != '${AlertDeliveryStatus.SENT.id}' THEN 0 ELSE 1 END ASC,
                      $COL_UPDATED_AT DESC
@@ -258,8 +308,10 @@ class SqliteAlertOutboxStore(context: Context) :
             attemptCount = cursor.getInt(7),
             nextRetryAtMs = cursor.getLong(8),
             lastError = if (cursor.isNull(9)) null else cursor.getString(9),
-            createdAtMs = cursor.getLong(10),
-            updatedAtMs = cursor.getLong(11)
+            twilioSid = if (cursor.isNull(10)) null else cursor.getString(10),
+            twilioSidCreatedAtMs = cursor.getLong(11),
+            createdAtMs = cursor.getLong(12),
+            updatedAtMs = cursor.getLong(13)
         )
     }
 
@@ -280,6 +332,7 @@ class SqliteAlertOutboxStore(context: Context) :
 
     private fun readStatsLocked(db: SQLiteDatabase): AlertOutboxStats {
         var pending = 0
+        var verifying = 0
         var retrying = 0
         var deadLetter = 0
         var sent = 0
@@ -295,6 +348,7 @@ class SqliteAlertOutboxStore(context: Context) :
                 val maxUpdated = if (cursor.isNull(2)) null else cursor.getLong(2)
                 when (status) {
                     AlertDeliveryStatus.PENDING -> pending = count
+                    AlertDeliveryStatus.VERIFYING -> verifying = count
                     AlertDeliveryStatus.RETRYING -> retrying = count
                     AlertDeliveryStatus.DEAD_LETTER -> deadLetter = count
                     AlertDeliveryStatus.SENT -> {
@@ -308,16 +362,21 @@ class SqliteAlertOutboxStore(context: Context) :
         val lastError = db.rawQuery(
             """
             SELECT $COL_LAST_ERROR FROM $TABLE_OUTBOX
-            WHERE ($COL_STATUS = ? OR $COL_STATUS = ?) AND $COL_LAST_ERROR IS NOT NULL
+            WHERE $COL_STATUS IN (?, ?, ?) AND $COL_LAST_ERROR IS NOT NULL
             ORDER BY $COL_UPDATED_AT DESC LIMIT 1
             """.trimIndent(),
-            arrayOf(AlertDeliveryStatus.DEAD_LETTER.id, AlertDeliveryStatus.RETRYING.id)
+            arrayOf(
+                AlertDeliveryStatus.DEAD_LETTER.id,
+                AlertDeliveryStatus.RETRYING.id,
+                AlertDeliveryStatus.VERIFYING.id
+            )
         ).use { cursor ->
             if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getString(0) else null
         }
 
         return AlertOutboxStats(
             pendingCount = pending,
+            verifyingCount = verifying,
             retryingCount = retrying,
             deadLetterCount = deadLetter,
             sentCount = sent,
@@ -328,7 +387,7 @@ class SqliteAlertOutboxStore(context: Context) :
 
     companion object {
         private const val DB_NAME = "smart_car_alerts.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
         private const val MAX_SENT_HISTORY = 40
         private const val MAX_VISIBLE_RECORDS = 80
 
@@ -343,6 +402,8 @@ class SqliteAlertOutboxStore(context: Context) :
         private const val COL_ATTEMPTS = "attempt_count"
         private const val COL_NEXT_RETRY = "next_retry_at_ms"
         private const val COL_LAST_ERROR = "last_error"
+        private const val COL_TWILIO_SID = "twilio_sid"
+        private const val COL_SID_CREATED_AT = "twilio_sid_created_at_ms"
         private const val COL_CREATED_AT = "created_at_ms"
         private const val COL_UPDATED_AT = "updated_at_ms"
     }

@@ -17,6 +17,7 @@ enum class AlertSeverity(val label: String) {
 
 enum class AlertDeliveryStatus(val id: String) {
     PENDING("PENDING"),
+    VERIFYING("VERIFYING"),
     RETRYING("RETRYING"),
     SENT("SENT"),
     DEAD_LETTER("DEAD_LETTER");
@@ -38,13 +39,20 @@ data class AlertOutboxRecord(
     val attemptCount: Int = 0,
     val nextRetryAtMs: Long = 0L,
     val lastError: String? = null,
+    val twilioSid: String? = null,
+    val twilioSidCreatedAtMs: Long = 0L,
     val createdAtMs: Long,
     val updatedAtMs: Long
-)
+) {
+    companion object {
+        const val TIMESTAMP_PATTERN = "dd MMM yyyy HH:mm:ss"
+    }
+}
 
 @Immutable
 data class AlertOutboxStats(
     val pendingCount: Int = 0,
+    val verifyingCount: Int = 0,
     val retryingCount: Int = 0,
     val deadLetterCount: Int = 0,
     val sentCount: Int = 0,
@@ -52,5 +60,5 @@ data class AlertOutboxStats(
     val lastSentAtMs: Long? = null
 ) {
     val activeQueueCount: Int
-        get() = pendingCount + retryingCount
+        get() = pendingCount + verifyingCount + retryingCount
 }
