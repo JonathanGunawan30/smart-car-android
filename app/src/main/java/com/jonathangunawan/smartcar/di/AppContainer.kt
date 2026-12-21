@@ -7,12 +7,14 @@ import com.jonathangunawan.smartcar.data.local.OfflineCommandProcessor
 import com.jonathangunawan.smartcar.data.local.SettingsRepository
 import com.jonathangunawan.smartcar.data.local.SqliteAlertOutboxStore
 import com.jonathangunawan.smartcar.data.local.TfliteIntentClassifier
+import com.jonathangunawan.smartcar.data.remote.DatadogLogsClient
 import com.jonathangunawan.smartcar.data.remote.LlmRouterClient
 import com.jonathangunawan.smartcar.data.remote.TwilioWhatsAppClient
 import com.jonathangunawan.smartcar.data.remote.WemosApiClient
 import com.jonathangunawan.smartcar.data.remote.WemosWebSocketClient
 import com.jonathangunawan.smartcar.data.repository.AlertDeliveryCoordinator
 import com.jonathangunawan.smartcar.data.repository.CommandInterpreter
+import com.jonathangunawan.smartcar.data.repository.DatadogLogPipeline
 import com.jonathangunawan.smartcar.data.repository.SmartCarRepository
 import com.jonathangunawan.smartcar.platform.AlertOutboxWorker
 import com.jonathangunawan.smartcar.platform.NetworkSignalMonitor
@@ -79,8 +81,23 @@ class AppContainer(context: Context) {
         OfflineCommandProcessor(tfliteIntentClassifier)
     }
 
+    val datadogLogsClient: DatadogLogsClient by lazy {
+        DatadogLogsClient()
+    }
+
+    val datadogLogPipeline: DatadogLogPipeline by lazy {
+        DatadogLogPipeline(
+            logsClient = datadogLogsClient,
+            settingsProvider = { settingsRepository.settingsFlow.first() }
+        )
+    }
+
     val smartCarRepository: SmartCarRepository by lazy {
-        SmartCarRepository(wemosApiClient, wemosWebSocketClient)
+        SmartCarRepository(
+            wemosApi = wemosApiClient,
+            wemosWs = wemosWebSocketClient,
+            onLog = datadogLogPipeline::log
+        )
     }
 
     val commandInterpreter: CommandInterpreter by lazy {
@@ -106,7 +123,8 @@ class AppContainer(context: Context) {
             settingsProvider = { settingsRepository.settingsFlow.first() },
             scheduleBackgroundFlush = { delayMs, _ ->
                 AlertOutboxWorker.scheduleFlush(appContext, delayMs = delayMs)
-            }
+            },
+            onEventLog = datadogLogPipeline::log
         )
     }
 }

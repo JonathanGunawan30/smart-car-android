@@ -11,6 +11,8 @@ import com.jonathangunawan.smartcar.data.remote.WemosTelemetryDto
 import com.jonathangunawan.smartcar.data.repository.AlertDeliveryCoordinator
 import com.jonathangunawan.smartcar.data.repository.AlertTestOutcome
 import com.jonathangunawan.smartcar.data.repository.CommandInterpreter
+import com.jonathangunawan.smartcar.data.repository.DatadogLogPipeline
+import com.jonathangunawan.smartcar.data.repository.DatadogTestOutcome
 import com.jonathangunawan.smartcar.data.repository.FlushOutcome
 import com.jonathangunawan.smartcar.data.repository.SmartCarRepository
 import com.jonathangunawan.smartcar.domain.model.ActionStep
@@ -18,6 +20,7 @@ import com.jonathangunawan.smartcar.domain.model.ActiveAiSource
 import com.jonathangunawan.smartcar.domain.model.AiEngineMode
 import com.jonathangunawan.smartcar.domain.model.AppSettings
 import com.jonathangunawan.smartcar.domain.model.CommandResolution
+import com.jonathangunawan.smartcar.domain.model.LogLevel
 import com.jonathangunawan.smartcar.domain.model.MoveDirection
 import com.jonathangunawan.smartcar.domain.model.RobotAction
 import com.jonathangunawan.smartcar.domain.model.RobotMode
@@ -40,6 +43,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.UUID
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import kotlin.math.abs
@@ -52,7 +56,8 @@ class SmartCarViewModel(
     private val commandInterpreter: CommandInterpreter,
     private val networkSignalMonitor: NetworkSignalMonitor,
     private val voiceFeedbackManager: VoiceFeedbackManager,
-    private val alertDeliveryCoordinator: AlertDeliveryCoordinator? = null
+    private val alertDeliveryCoordinator: AlertDeliveryCoordinator? = null,
+    private val datadogLogPipeline: DatadogLogPipeline? = null
 ) : AndroidViewModel(application) {
 
     private val _uiState = MutableStateFlow(SmartCarUiState())
@@ -90,6 +95,14 @@ class SmartCarViewModel(
     private var lastReportedVoiceError: String? = null
     @Volatile
     private var reportNextReconnectFailure = false
+    @Volatile
+    private var lastTelemetryTraceLogAtMs = 0L
+    @Volatile
+    private var activeConnectionUuid: String = UUID.randomUUID().toString()
+    @Volatile
+    private var pendingVoiceTraceId: String? = null
+    @Volatile
+    private var activeManualHoldTraceId: String? = null
 
     init {
         networkSignalMonitor.start()
@@ -98,8 +111,20 @@ class SmartCarViewModel(
         observeVoiceInput()
         observeWebSocketTelemetry()
         observeAlertOutbox()
+        observeDatadogStats()
         resumeOutboxIfPending()
         startTelemetryLoop()
+    }
+
+    private fun observeDatadogStats() {
+        val pipeline = datadogLogPipeline ?: return
+        viewModelScope.launch {
+            pipeline.stats.collect { stats ->
+                _uiState.update { state ->
+                    if (state.datadogStats == stats) state else state.copy(datadogStats = stats)
+                }
+            }
+        }
     }
 
     private fun resumeOutboxIfPending() {
@@ -133,14 +158,42 @@ class SmartCarViewModel(
     private fun reportOperationalError(
         dedupKey: String,
         title: String,
-        detail: String
+        detail: String,
+        traceId: String? = null,
+        extraAttributes: Map<String, Any?> = emptyMap()
     ) {
+        val alertId = UUID.randomUUID().toString()
+        val effectiveTraceId = traceId?.takeIf { it.isNotBlank() }.orEmpty()
+        val msgWithIds = buildString {
+            append(title)
+            append(" [alert=").append(alertId.take(8)).append(']')
+            if (effectiveTraceId.isNotEmpty()) {
+                append(" [trace=").append(effectiveTraceId.take(8)).append(']')
+            }
+            append(": ").append(detail)
+        }
+        val attrs = buildMap<String, Any?> {
+            put("dedup_key", dedupKey)
+            put("alert_id", alertId)
+            if (effectiveTraceId.isNotEmpty()) put("trace_id", effectiveTraceId)
+            put("detail", detail)
+            put("connection_id", activeConnectionUuid)
+            put("connection_seq", connectionSessionId)
+            putAll(extraAttributes)
+        }
+        datadogLogPipeline?.error(
+            category = "OPS_ERROR",
+            message = msgWithIds,
+            attributes = attrs
+        )
         val coordinator = alertDeliveryCoordinator ?: return
         viewModelScope.launch {
             coordinator.reportError(
                 dedupKey = dedupKey,
                 title = title,
-                detail = detail
+                detail = detail,
+                alertId = alertId,
+                traceId = effectiveTraceId
             )
         }
     }
@@ -148,6 +201,7 @@ class SmartCarViewModel(
     private fun observeSettings() {
         viewModelScope.launch {
             settingsRepository.settingsFlow.collect { saved ->
+                datadogLogPipeline?.updateCachedSettings(saved)
                 val urlChanged = saved.wemosUrl != _uiState.value.settings.wemosUrl
                 if (urlChanged) {
                     resolvedIpUrl = null
@@ -188,10 +242,13 @@ class SmartCarViewModel(
                     lastReportedVoiceError = null
                 } else if (voiceErr != lastReportedVoiceError && voiceErr != "Sesi suara dibatalkan.") {
                     lastReportedVoiceError = voiceErr
+                    val errTraceId = pendingVoiceTraceId
+                    pendingVoiceTraceId = null
                     reportOperationalError(
                         dedupKey = "voice_error:${voiceErr.hashCode()}",
                         title = "Voice Recognition Gagal",
-                        detail = voiceErr
+                        detail = voiceErr,
+                        traceId = errTraceId
                     )
                 }
                 _uiState.update { state ->
@@ -220,6 +277,11 @@ class SmartCarViewModel(
 
         viewModelScope.launch {
             smartCarRepository.isWebSocketConnected?.collect { wsConnected ->
+                datadogLogPipeline?.debug(
+                    category = "WEMOS_LINK",
+                    message = if (wsConnected) "WebSocket Wemos terhubung" else "WebSocket Wemos terputus",
+                    attributes = mapOf("ws_connected" to wsConnected)
+                )
                 _uiState.update { state ->
                     val nextTransport = when {
                         wsConnected -> WemosTransportMode.WEBSOCKET
@@ -291,6 +353,39 @@ class SmartCarViewModel(
         val signal = buildSignalStatus(isConnected = true, net = net, previousQuality = previousQuality)
 
         val wasPreviouslyConnected = _uiState.value.telemetry.isConnected
+        val nowMs = System.currentTimeMillis()
+        if (!wasPreviouslyConnected) {
+            datadogLogPipeline?.info(
+                category = "WEMOS_LINK",
+                message = "Tersambung ke Wemos (${transportMode.shortLabel}) ip=${dto.ip} rssi=${signal.primaryDbm ?: "--"}dBm lat=${dto.latencyMs}ms",
+                attributes = mapOf(
+                    "connection_id" to activeConnectionUuid,
+                    "transport" to transportMode.shortLabel,
+                    "ip" to dto.ip,
+                    "wifi_mode" to dto.wifiMode,
+                    "rssi_dbm" to signal.primaryDbm,
+                    "latency_ms" to dto.latencyMs,
+                    "free_heap" to dto.freeHeapBytes
+                )
+            )
+        } else if (nowMs - lastTelemetryTraceLogAtMs >= TELEMETRY_TRACE_INTERVAL_MS) {
+            lastTelemetryTraceLogAtMs = nowMs
+            datadogLogPipeline?.trace(
+                category = "WEMOS_TELEMETRY",
+                message = "Telemetri dist=${stableDistanceCm}cm speed=${dto.speed} mode=${dto.mode.label} rssi=${signal.primaryDbm ?: "--"}dBm lat=${dto.latencyMs}ms",
+                attributes = mapOf(
+                    "connection_id" to activeConnectionUuid,
+                    "transport" to transportMode.shortLabel,
+                    "distance_cm" to stableDistanceCm,
+                    "lamp_on" to dto.lampOn,
+                    "speed_pwm" to dto.speed,
+                    "mode" to dto.mode.label,
+                    "rssi_dbm" to signal.primaryDbm,
+                    "latency_ms" to dto.latencyMs,
+                    "free_heap" to dto.freeHeapBytes
+                )
+            )
+        }
         val shouldBumpRangeAlert = evaluateConnectionTransitions(
             nowConnected = true,
             wasConnected = wasPreviouslyConnected,
@@ -427,7 +522,13 @@ class SmartCarViewModel(
                                 reportOperationalError(
                                     dedupKey = "wemos_disconnect_s${connectionSessionId}_${targetUrl.hashCode()}",
                                     title = title,
-                                    detail = "Target: $targetUrl · Sinyal terakhir: $lastDbm · Error: ${err.message ?: "Timeout"}"
+                                    detail = "Target: $targetUrl · Sinyal terakhir: $lastDbm · Error: ${err.message ?: "Timeout"}",
+                                    traceId = activeConnectionUuid,
+                                    extraAttributes = mapOf(
+                                        "target_url" to targetUrl,
+                                        "last_rssi_dbm" to _uiState.value.telemetry.signal.primaryDbm,
+                                        "was_connected" to wasPreviouslyConnected
+                                    )
                                 )
                             }
 
@@ -464,6 +565,7 @@ class SmartCarViewModel(
             val reconnectedAfterDrop = hasConnectedOnce && !wasConnected
             if (!wasConnected) {
                 connectionSessionId++
+                activeConnectionUuid = UUID.randomUUID().toString()
             }
             hasConnectedOnce = true
             if (reconnectedAfterDrop) {
@@ -479,6 +581,15 @@ class SmartCarViewModel(
                 consecutiveWeakSignals++
                 if (consecutiveWeakSignals >= 2 && !wasWeakAlertActive) {
                     wasWeakAlertActive = true
+                    datadogLogPipeline?.warn(
+                        category = "WEMOS_LINK",
+                        message = "Sinyal Wemos lemah (${_uiState.value.telemetry.signal.primaryDbm ?: "--"} dBm, transport=${_uiState.value.telemetry.transportMode.shortLabel})",
+                        attributes = mapOf(
+                            "connection_id" to activeConnectionUuid,
+                            "rssi_dbm" to _uiState.value.telemetry.signal.primaryDbm,
+                            "transport" to _uiState.value.telemetry.transportMode.shortLabel
+                        )
+                    )
                     if (ttsEnabled && now - lastRangeAlertTtsAtMs >= RANGE_ALERT_COOLDOWN_MS) {
                         lastRangeAlertTtsAtMs = now
                         voiceFeedbackManager.speak(
@@ -519,8 +630,20 @@ class SmartCarViewModel(
     fun onRetryConnection() {
         consecutiveTelemetryFailures = 0
         reportNextReconnectFailure = true
+        val reconnectTraceId = UUID.randomUUID().toString()
+        activeConnectionUuid = reconnectTraceId
+        val target = effectiveWemosUrl()
+        datadogLogPipeline?.debug(
+            category = "WEMOS_LINK",
+            message = "Reconnect manual ke Wemos target=$target trace=${reconnectTraceId.take(8)}",
+            attributes = mapOf(
+                "trace_id" to reconnectTraceId,
+                "connection_id" to reconnectTraceId,
+                "target_url" to target
+            )
+        )
         startTelemetryLoop()
-        smartCarRepository.ensureWebSocketConnected(effectiveWemosUrl(), forceRetry = true)
+        smartCarRepository.ensureWebSocketConnected(target, forceRetry = true)
     }
 
     private fun buildSignalStatus(
@@ -568,6 +691,16 @@ class SmartCarViewModel(
             return
         }
         voiceFeedbackManager.stop()
+        val voiceTraceId = UUID.randomUUID().toString()
+        pendingVoiceTraceId = voiceTraceId
+        datadogLogPipeline?.trace(
+            category = "VOICE_AI",
+            message = "Mikrofon mulai mendengarkan (mode=${_uiState.value.aiMode.name}) trace=${voiceTraceId.take(8)}",
+            attributes = mapOf(
+                "trace_id" to voiceTraceId,
+                "ai_mode" to _uiState.value.aiMode.name
+            )
+        )
         voiceRecognizer.startListening()
     }
 
@@ -594,8 +727,22 @@ class SmartCarViewModel(
         val trimmed = rawInput.trim()
         if (trimmed.isEmpty()) return
 
+        val traceId = pendingVoiceTraceId?.also { pendingVoiceTraceId = null } ?: UUID.randomUUID().toString()
         val snapshot = _uiState.value
         val net = networkSignalMonitor.snapshot.value
+        datadogLogPipeline?.debug(
+            category = "VOICE_AI",
+            message = "Perintah diterima: \"${trimmed.take(60)}\" (mode=${snapshot.aiMode.name}, inet=${net.isInternetAvailable}) trace=${traceId.take(8)}",
+            attributes = mapOf(
+                "trace_id" to traceId,
+                "ai_mode" to snapshot.aiMode.name,
+                "internet" to net.isInternetAvailable,
+                "input" to trimmed.take(120),
+                "input_length" to trimmed.length,
+                "wemos_url" to effectiveWemosUrl(),
+                "wemos_connected" to snapshot.telemetry.isConnected
+            )
+        )
 
         actionQueueJob?.cancel()
         voiceFeedbackManager.stop()
@@ -619,6 +766,15 @@ class SmartCarViewModel(
 
             when (resolution) {
                 is CommandResolution.IgnoredNoWakeWord -> {
+                    datadogLogPipeline?.debug(
+                        category = "VOICE_AI",
+                        message = "Perintah diabaikan (wake word tidak cocok) trace=${traceId.take(8)}",
+                        attributes = mapOf(
+                            "trace_id" to traceId,
+                            "bot_name" to resolution.botName,
+                            "input" to trimmed.take(80)
+                        )
+                    )
                     _uiState.update {
                         it.copy(
                             isProcessingCommand = false,
@@ -628,6 +784,15 @@ class SmartCarViewModel(
                 }
 
                 is CommandResolution.Greeting -> {
+                    datadogLogPipeline?.info(
+                        category = "VOICE_AI",
+                        message = "Respon sapaan (${resolution.source.name}) trace=${traceId.take(8)}",
+                        attributes = mapOf(
+                            "trace_id" to traceId,
+                            "source" to resolution.source.name,
+                            "input" to trimmed.take(80)
+                        )
+                    )
                     _uiState.update {
                         it.copy(
                             isProcessingCommand = false,
@@ -651,7 +816,13 @@ class SmartCarViewModel(
                     reportOperationalError(
                         dedupKey = "ai_failed:$aiKeyHash",
                         title = "AI Command Gagal",
-                        detail = "Input: \"${trimmed.take(80)}\" · Penyebab: ${resolution.errorMessage}"
+                        detail = "Input: \"${trimmed.take(80)}\" · Penyebab: ${resolution.errorMessage}",
+                        traceId = traceId,
+                        extraAttributes = mapOf(
+                            "ai_mode" to snapshot.aiMode.name,
+                            "source" to resolution.source.name,
+                            "input" to trimmed.take(120)
+                        )
                     )
                     voiceFeedbackManager.speak(resolution.voiceReply, snapshot.settings.ttsEnabled)
                 }
@@ -665,12 +836,35 @@ class SmartCarViewModel(
                             lastResponse = resolution.voiceReply
                         )
                     }
+                    val actionsSummary = resolution.actions.joinToString(",") { it.javaClass.simpleName }
                     if (!resolution.fallbackReason.isNullOrBlank()) {
                         val fbHash = "${trimmed.lowercase()}|${resolution.fallbackReason}".hashCode()
                         reportOperationalError(
                             dedupKey = "ai_fallback:$fbHash",
                             title = "LLM Gagal (Fallback ke ML Offline)",
-                            detail = "Input: \"${trimmed.take(80)}\" · Penyebab: ${resolution.fallbackReason}"
+                            detail = "Input: \"${trimmed.take(80)}\" · Penyebab: ${resolution.fallbackReason}",
+                            traceId = traceId,
+                            extraAttributes = mapOf(
+                                "ai_mode" to snapshot.aiMode.name,
+                                "source" to resolution.source.name,
+                                "actions" to actionsSummary,
+                                "step_count" to resolution.actions.size,
+                                "input" to trimmed.take(120)
+                            )
+                        )
+                    } else {
+                        datadogLogPipeline?.info(
+                            category = "VOICE_AI",
+                            message = "Perintah diproses ${resolution.source.name}: \"${trimmed.take(50)}\" (${resolution.actions.size} aksi) trace=${traceId.take(8)}",
+                            attributes = mapOf(
+                                "trace_id" to traceId,
+                                "ai_mode" to snapshot.aiMode.name,
+                                "source" to resolution.source.name,
+                                "step_count" to resolution.actions.size,
+                                "actions" to actionsSummary,
+                                "input" to trimmed.take(120),
+                                "reply" to resolution.voiceReply.take(80)
+                            )
                         )
                     }
 
@@ -685,7 +879,8 @@ class SmartCarViewModel(
                             steps = steps,
                             wemosUrl = effectiveWemosUrl(),
                             invertSteering = snapshot.settings.invertSteering,
-                            ttsEnabled = snapshot.settings.ttsEnabled
+                            ttsEnabled = snapshot.settings.ttsEnabled,
+                            traceId = traceId
                         )
                     }
                 }
@@ -697,14 +892,16 @@ class SmartCarViewModel(
         steps: List<ActionStep>,
         wemosUrl: String,
         invertSteering: Boolean,
-        ttsEnabled: Boolean
+        ttsEnabled: Boolean,
+        traceId: String
     ) {
         actionQueueJob?.cancel()
         actionQueueJob = viewModelScope.launch {
             val result = smartCarRepository.executeActionQueue(
                 wemosUrl = wemosUrl,
                 steps = steps,
-                invertSteering = invertSteering
+                invertSteering = invertSteering,
+                traceId = traceId
             ) { index, total, step, isLast ->
                 val stepLabel = when (val act = step.action) {
                     is RobotAction.Move -> act.direction.displayLabel
@@ -768,9 +965,24 @@ class SmartCarViewModel(
                 reportOperationalError(
                     dedupKey = "cmd_failed_s${connectionSessionId}:$failKeyHash",
                     title = "Perintah Gagal / Dihentikan",
-                    detail = "Aksi: ${actionLabel.take(60)} · Target: $wemosUrl · Alasan: $reason"
+                    detail = "Aksi: ${actionLabel.take(60)} · Target: $wemosUrl · Alasan: $reason",
+                    traceId = traceId,
+                    extraAttributes = mapOf(
+                        "step_count" to steps.size,
+                        "target_url" to wemosUrl,
+                        "action" to actionLabel.take(80)
+                    )
                 )
             } else {
+                datadogLogPipeline?.info(
+                    category = "WEMOS_API",
+                    message = "Eksekusi ${steps.size} langkah selesai trace=${traceId.take(8)}",
+                    attributes = mapOf(
+                        "trace_id" to traceId,
+                        "step_count" to steps.size,
+                        "target_url" to wemosUrl
+                    )
+                )
                 _uiState.update { state ->
                     val mode = state.telemetry.robotMode
                     state.copy(
@@ -787,6 +999,8 @@ class SmartCarViewModel(
         actionQueueJob?.cancel()
         manualHoldJob?.cancel()
         voiceFeedbackManager.stop()
+        val holdTraceId = UUID.randomUUID().toString()
+        activeManualHoldTraceId = holdTraceId
 
         _uiState.update {
             it.copy(
@@ -798,12 +1012,20 @@ class SmartCarViewModel(
         manualHoldJob = viewModelScope.launch {
             val url = effectiveWemosUrl()
             val invert = _uiState.value.settings.invertSteering
-            val initialRes = smartCarRepository.sendManualMoveHold(url, direction, invertSteering = invert)
+            val initialRes = smartCarRepository.sendManualMoveHold(
+                url,
+                direction,
+                invertSteering = invert,
+                logSuccess = true,
+                traceId = holdTraceId
+            )
             if (initialRes.isFailure) {
                 reportOperationalError(
                     dedupKey = "manual_move_${direction.name.lowercase()}",
                     title = "Kontrol Manual Gagal",
-                    detail = "Arah: ${direction.displayLabel} · Target: $url · Error: ${initialRes.exceptionOrNull()?.message ?: "Wemos tidak terjangkau"}"
+                    detail = "Arah: ${direction.displayLabel} · Target: $url · Error: ${initialRes.exceptionOrNull()?.message ?: "Wemos tidak terjangkau"}",
+                    traceId = holdTraceId,
+                    extraAttributes = mapOf("dir" to direction.apiCmd, "target_url" to url)
                 )
             }
             while (isActive && activeHoldDirection == direction) {
@@ -813,6 +1035,7 @@ class SmartCarViewModel(
                     wemosUrl = effectiveWemosUrl(),
                     direction = direction,
                     invertSteering = _uiState.value.settings.invertSteering,
+                    traceId = holdTraceId,
                     skipIfConditionFalse = { activeHoldDirection == direction }
                 )
             }
@@ -825,10 +1048,12 @@ class SmartCarViewModel(
         lastHoldReleaseAtMs = System.currentTimeMillis()
         manualHoldJob?.cancel()
         manualHoldJob = null
+        val stopTraceId = activeManualHoldTraceId ?: UUID.randomUUID().toString()
+        activeManualHoldTraceId = null
 
         _uiState.update { it.copy(activeDriveLabel = "Idle") }
         viewModelScope.launch {
-            smartCarRepository.emergencyStop(effectiveWemosUrl())
+            smartCarRepository.emergencyStop(effectiveWemosUrl(), traceId = stopTraceId)
         }
     }
 
@@ -840,6 +1065,8 @@ class SmartCarViewModel(
         actionQueueJob?.cancel()
         actionQueueJob = null
         voiceFeedbackManager.stop()
+        val stopTraceId = activeManualHoldTraceId ?: UUID.randomUUID().toString()
+        activeManualHoldTraceId = null
 
         _uiState.update {
             it.copy(
@@ -849,12 +1076,14 @@ class SmartCarViewModel(
         }
         viewModelScope.launch {
             val url = effectiveWemosUrl()
-            val res = smartCarRepository.emergencyStop(url)
+            val res = smartCarRepository.emergencyStop(url, traceId = stopTraceId)
             if (res.isFailure) {
                 reportOperationalError(
                     dedupKey = "manual_stop",
                     title = "Perintah Stop Gagal",
-                    detail = "Target: $url · Error: ${res.exceptionOrNull()?.message ?: "Wemos tidak terjangkau"}"
+                    detail = "Target: $url · Error: ${res.exceptionOrNull()?.message ?: "Wemos tidak terjangkau"}",
+                    traceId = stopTraceId,
+                    extraAttributes = mapOf("target_url" to url)
                 )
             }
         }
@@ -865,6 +1094,7 @@ class SmartCarViewModel(
         manualHoldJob?.cancel()
         actionQueueJob?.cancel()
         voiceFeedbackManager.stop()
+        val traceId = UUID.randomUUID().toString()
 
         _uiState.update {
             it.copy(
@@ -874,12 +1104,14 @@ class SmartCarViewModel(
         }
         viewModelScope.launch {
             val url = effectiveWemosUrl()
-            val res = smartCarRepository.setMode(url, mode)
+            val res = smartCarRepository.setMode(url, mode, traceId = traceId)
             if (res.isFailure) {
                 reportOperationalError(
                     dedupKey = "manual_mode_${mode.name.lowercase()}",
                     title = "Ubah Mode Gagal",
-                    detail = "Mode: ${mode.label} · Target: $url · Error: ${res.exceptionOrNull()?.message ?: "Wemos tidak terjangkau"}"
+                    detail = "Mode: ${mode.label} · Target: $url · Error: ${res.exceptionOrNull()?.message ?: "Wemos tidak terjangkau"}",
+                    traceId = traceId,
+                    extraAttributes = mapOf("mode" to mode.label, "target_url" to url)
                 )
             }
         }
@@ -891,6 +1123,7 @@ class SmartCarViewModel(
 
     fun onSpeedSliderFinished() {
         val pwm = _uiState.value.speedSliderValue.roundToInt().coerceIn(100, 255)
+        val traceId = UUID.randomUUID().toString()
         _uiState.update {
             it.copy(
                 isDraggingSpeed = false,
@@ -899,34 +1132,39 @@ class SmartCarViewModel(
         }
         viewModelScope.launch {
             val url = effectiveWemosUrl()
-            val res = smartCarRepository.setSpeed(url, pwm)
+            val res = smartCarRepository.setSpeed(url, pwm, traceId = traceId)
             if (res.isFailure) {
                 reportOperationalError(
                     dedupKey = "manual_speed",
                     title = "Ubah Kecepatan Gagal",
-                    detail = "PWM: $pwm · Target: $url · Error: ${res.exceptionOrNull()?.message ?: "Wemos tidak terjangkau"}"
+                    detail = "PWM: $pwm · Target: $url · Error: ${res.exceptionOrNull()?.message ?: "Wemos tidak terjangkau"}",
+                    traceId = traceId,
+                    extraAttributes = mapOf("pwm" to pwm, "target_url" to url)
                 )
             }
         }
     }
 
     fun onToggleLamp(on: Boolean) {
+        val traceId = UUID.randomUUID().toString()
         _uiState.update { it.copy(telemetry = it.telemetry.copy(lampOn = on)) }
         viewModelScope.launch {
             val url = effectiveWemosUrl()
-            val res = smartCarRepository.setLight(url, on)
+            val res = smartCarRepository.setLight(url, on, traceId = traceId)
             if (res.isFailure) {
                 reportOperationalError(
                     dedupKey = "manual_lamp",
                     title = "Kontrol Lampu Gagal",
-                    detail = "Status: ${if (on) "Nyala" else "Mati"} · Target: $url · Error: ${res.exceptionOrNull()?.message ?: "Wemos tidak terjangkau"}"
+                    detail = "Status: ${if (on) "Nyala" else "Mati"} · Target: $url · Error: ${res.exceptionOrNull()?.message ?: "Wemos tidak terjangkau"}",
+                    traceId = traceId,
+                    extraAttributes = mapOf("on" to on, "target_url" to url)
                 )
             }
         }
     }
 
     fun onOpenSettings() {
-        _uiState.update { it.copy(showSettings = true, twilioTestStatus = null) }
+        _uiState.update { it.copy(showSettings = true, twilioTestStatus = null, datadogTestStatus = null) }
     }
 
     fun onCloseSettings() {
@@ -984,8 +1222,43 @@ class SmartCarViewModel(
         }
     }
 
+    fun onSendTestDatadogLog(draftSettings: AppSettings) {
+        val pipeline = datadogLogPipeline ?: return
+        val normalized = draftSettings.normalized()
+        viewModelScope.launch {
+            settingsRepository.updateSettings(normalized)
+            pipeline.updateCachedSettings(normalized)
+            _uiState.update {
+                it.copy(settings = normalized, datadogTestStatus = "Mengirim tes log ke Datadog...")
+            }
+            val msg = when (val outcome = pipeline.sendTestLog()) {
+                is DatadogTestOutcome.Accepted ->
+                    "Log tes diterima Datadog (HTTP ${outcome.httpCode})"
+                is DatadogTestOutcome.ConfigOrAuthError -> outcome.reason
+                is DatadogTestOutcome.TransientError ->
+                    "Gagal sementara (${outcome.reason})"
+            }
+            _uiState.update { it.copy(datadogTestStatus = msg) }
+        }
+    }
+
+    fun onFlushDatadogLogs() {
+        val pipeline = datadogLogPipeline ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(datadogTestStatus = "Mengirim batch log Datadog...") }
+            val summary = pipeline.flushPending(ignoreBackoff = true)
+            val msg = when {
+                summary.error != null -> summary.error
+                summary.sentInRun > 0 -> "Terkirim ${summary.sentInRun} log ke Datadog"
+                else -> "Antrean Datadog kosong"
+            }
+            _uiState.update { it.copy(datadogTestStatus = msg) }
+        }
+    }
+
     fun onUpdateSettingsLive(updated: AppSettings) {
         val normalized = updated.normalized()
+        datadogLogPipeline?.updateCachedSettings(normalized)
         val urlChanged = normalized.wemosUrl != _uiState.value.settings.wemosUrl
         if (urlChanged) {
             resolvedIpUrl = null
@@ -1001,6 +1274,7 @@ class SmartCarViewModel(
 
     fun onSaveSettings(updated: AppSettings) {
         val normalized = updated.normalized()
+        datadogLogPipeline?.updateCachedSettings(normalized)
         val urlChanged = normalized.wemosUrl != _uiState.value.settings.wemosUrl
         if (urlChanged) {
             resolvedIpUrl = null
@@ -1011,6 +1285,17 @@ class SmartCarViewModel(
         viewModelScope.launch {
             settingsRepository.updateSettings(normalized)
             _uiState.update { it.copy(settings = normalized, showSettings = false) }
+            datadogLogPipeline?.info(
+                category = "SETTINGS",
+                message = "Pengaturan aplikasi disimpan",
+                attributes = mapOf(
+                    "ai_mode" to _uiState.value.aiMode.name,
+                    "whatsapp_enabled" to normalized.whatsappAlertEnabled,
+                    "datadog_enabled" to normalized.datadogEnabled,
+                    "datadog_site" to normalized.datadogSite.id,
+                    "datadog_min_level" to normalized.datadogMinLevel.id
+                )
+            )
         }
     }
 
@@ -1026,6 +1311,7 @@ class SmartCarViewModel(
 
     companion object {
         private const val RANGE_ALERT_COOLDOWN_MS = 15_000L
+        private const val TELEMETRY_TRACE_INTERVAL_MS = 10_000L
 
         val Factory: ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
@@ -1041,7 +1327,8 @@ class SmartCarViewModel(
                     commandInterpreter = c.commandInterpreter,
                     networkSignalMonitor = c.networkSignalMonitor,
                     voiceFeedbackManager = c.voiceFeedbackManager,
-                    alertDeliveryCoordinator = c.alertDeliveryCoordinator
+                    alertDeliveryCoordinator = c.alertDeliveryCoordinator,
+                    datadogLogPipeline = c.datadogLogPipeline
                 ) as T
             }
         }
