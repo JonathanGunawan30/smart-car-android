@@ -20,6 +20,7 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import org.json.JSONObject
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.After
@@ -292,5 +293,63 @@ class LlmAndWemosClientTest {
         assertEquals("/api/ping", server.takeRequest().path)
         assertEquals("/api/ping", server.takeRequest().path)
         assertEquals("/api/ping", server.takeRequest().path)
+    }
+
+    @Test
+    fun llmRouterClient_setsMaxTokensParses8StepsAndRejectsLengthTruncation() = runTest {
+        val compact8Actions = """{"voice_reply":"Siap menjalankan perintah.","actions":[{"cmd":"forward","dur":2300,"say":"Maju"},{"cmd":"stop","dur":1000,"say":"Diam"},{"cmd":"left","dur":850,"say":"Kiri"},{"cmd":"forward","dur":2300,"say":"Maju"},{"cmd":"stop","dur":1000,"say":"Diam"},{"cmd":"backward","dur":2300,"say":"Mundur"},{"cmd":"right","dur":850,"say":"Kanan"},{"cmd":"backward","dur":2300,"say":"Mundur"}]}"""
+        val okPayload = JSONObject().apply {
+            put(
+                "choices",
+                org.json.JSONArray().put(
+                    JSONObject().apply {
+                        put("finish_reason", "stop")
+                        put("message", JSONObject().put("content", compact8Actions))
+                    }
+                )
+            )
+        }
+        server.enqueue(MockResponse().setResponseCode(200).setBody(okPayload.toString()))
+
+        val client = LlmRouterClient()
+        val settings = AppSettings(
+            routerUrl = server.url("/v1").toString(),
+            routerModel = "auto-combo",
+            routerApiKey = "secret-key"
+        )
+
+        val okResult = client.query("perintah 8 langkah", settings)
+        assertTrue(okResult.isSuccess)
+        val plan = okResult.getOrThrow()
+        assertEquals(8, plan.steps.size)
+        assertEquals(RobotAction.Move(MoveDirection.BACKWARD, 2300), plan.actions.last())
+
+        val reqJson = JSONObject(server.takeRequest().body.readUtf8())
+        assertEquals(LlmRouterClient.DEFAULT_MAX_TOKENS, reqJson.getInt("max_tokens"))
+        assertEquals(1024, reqJson.getInt("max_tokens"))
+
+        val truncatedPayload = JSONObject().apply {
+            put(
+                "choices",
+                org.json.JSONArray().put(
+                    JSONObject().apply {
+                        put("finish_reason", "length")
+                        put(
+                            "message",
+                            JSONObject().put(
+                                "content",
+                                """{"voice_reply":"Siap","actions":[{"cmd":"forward","dur":2300,"say":"Maju"}"""
+                            )
+                        )
+                    }
+                )
+            )
+        }
+        server.enqueue(MockResponse().setResponseCode(200).setBody(truncatedPayload.toString()))
+
+        val truncResult = client.query("perintah panjang terpotong", settings)
+        assertTrue(truncResult.isFailure)
+        val errMsg = truncResult.exceptionOrNull()?.message.orEmpty()
+        assertTrue(errMsg.contains("finish_reason=length"))
     }
 }

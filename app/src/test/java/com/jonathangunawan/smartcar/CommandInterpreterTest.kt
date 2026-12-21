@@ -14,6 +14,7 @@ import com.jonathangunawan.smartcar.domain.model.MoveDirection
 import com.jonathangunawan.smartcar.domain.model.RobotAction
 import com.jonathangunawan.smartcar.domain.model.SignalQuality
 import com.jonathangunawan.smartcar.domain.model.SignalStatus
+import com.jonathangunawan.smartcar.domain.parser.ActionSpanPrediction
 import kotlinx.coroutines.test.runTest
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -172,5 +173,40 @@ class CommandInterpreterTest {
         assertEquals(SignalQuality.FAIR, SignalQuality.fromRssiDbm(-80, previous = SignalQuality.FAIR))
         assertEquals(SignalQuality.WEAK, SignalQuality.fromRssiDbm(-82, previous = SignalQuality.FAIR))
         assertEquals(SignalQuality.FAIR, SignalQuality.fromRssiDbm(-78, previous = SignalQuality.WEAK))
+    }
+
+    @Test
+    fun offlineCommandProcessor_usesPredictSequenceWithoutConjunctions() {
+        val sequenceClassifier = object : IntentClassifier {
+            override fun predict(clause: String): IntentPrediction =
+                IntentPrediction(IntentLabel.UNKNOWN, 0f)
+
+            override fun predictSequence(fullCommand: String): List<ActionSpanPrediction> {
+                assertEquals("nyalain lampu maju 1 meter belok kanan", fullCommand)
+                return listOf(
+                    ActionSpanPrediction("nyalain lampu", IntentLabel.LIGHT_ON, 0.99f),
+                    ActionSpanPrediction("maju 1 meter", IntentLabel.FORWARD, 0.97f),
+                    ActionSpanPrediction("belok kanan", IntentLabel.RIGHT, 0.96f)
+                )
+            }
+        }
+
+        val processor = OfflineCommandProcessor(sequenceClassifier)
+        val exec = processor.process(
+            commandText = "nyalain lampu maju 1 meter belok kanan",
+            source = ActiveAiSource.ML_ONLY
+        )
+
+        assertEquals(
+            listOf(
+                RobotAction.SetLight(true),
+                RobotAction.Move(MoveDirection.FORWARD, 2250),
+                RobotAction.Move(MoveDirection.RIGHT, 700)
+            ),
+            exec.actions
+        )
+        assertEquals("Nyalakan lampu, lalu Maju 1 meter, lalu Belok kanan", exec.voiceReply)
+        assertEquals(3, exec.debugSteps.size)
+        assertEquals("maju 1 meter", exec.debugSteps[1].clause)
     }
 }
