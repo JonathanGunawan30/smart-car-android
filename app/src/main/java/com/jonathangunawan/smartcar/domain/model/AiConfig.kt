@@ -97,13 +97,22 @@ data class AppSettings(
     val twilioAuthToken: String = "",
     val twilioFromNumber: String = DEFAULT_TWILIO_SANDBOX_FROM,
     val twilioToNumber: String = "",
-    val twilioContentSid: String = ""
+    val twilioContentSid: String = "",
+    val datadogEnabled: Boolean = false,
+    val datadogSite: DatadogSite = DatadogSite.US1,
+    val datadogApiKey: String = "",
+    val datadogServiceName: String = DEFAULT_DATADOG_SERVICE,
+    val datadogEnv: String = DEFAULT_DATADOG_ENV,
+    val datadogMinLevel: LogLevel = LogLevel.TRACE
 ) {
     val isTwilioConfigured: Boolean
         get() = twilioAccountSid.isNotBlank() &&
             twilioAuthToken.isNotBlank() &&
             twilioFromNumber.isNotBlank() &&
             twilioToNumber.isNotBlank()
+
+    val isDatadogConfigured: Boolean
+        get() = datadogApiKey.isNotBlank()
 
     fun normalized(): AppSettings = copy(
         wemosUrl = wemosUrl.trim(),
@@ -122,7 +131,10 @@ data class AppSettings(
         twilioAuthToken = twilioAuthToken.trim(),
         twilioFromNumber = twilioFromNumber.trim().ifEmpty { DEFAULT_TWILIO_SANDBOX_FROM },
         twilioToNumber = twilioToNumber.trim(),
-        twilioContentSid = twilioContentSid.trim()
+        twilioContentSid = twilioContentSid.trim(),
+        datadogApiKey = datadogApiKey.trim(),
+        datadogServiceName = datadogServiceName.trim().ifEmpty { DEFAULT_DATADOG_SERVICE },
+        datadogEnv = datadogEnv.trim().ifEmpty { DEFAULT_DATADOG_ENV }
     )
 
     companion object {
@@ -134,5 +146,7 @@ data class AppSettings(
         const val DEFAULT_FAST_PWM = 255
         const val DEFAULT_MAX_DURATION_MS = 30_000
         const val DEFAULT_TWILIO_SANDBOX_FROM = "whatsapp:+14155238886"
+        const val DEFAULT_DATADOG_SERVICE = "smart-car-android"
+        const val DEFAULT_DATADOG_ENV = "mobile"
     }
 }

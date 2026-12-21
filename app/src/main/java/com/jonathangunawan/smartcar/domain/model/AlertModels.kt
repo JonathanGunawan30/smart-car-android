@@ -42,7 +42,9 @@ data class AlertOutboxRecord(
     val twilioSid: String? = null,
     val twilioSidCreatedAtMs: Long = 0L,
     val createdAtMs: Long,
-    val updatedAtMs: Long
+    val updatedAtMs: Long,
+    val alertId: String = "",
+    val traceId: String = ""
 ) {
     companion object {
         const val TIMESTAMP_PATTERN = "dd MMM yyyy HH:mm:ss"

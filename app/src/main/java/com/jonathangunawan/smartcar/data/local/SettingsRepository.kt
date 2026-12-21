@@ -9,7 +9,9 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.jonathangunawan.smartcar.domain.model.AppSettings
+import com.jonathangunawan.smartcar.domain.model.DatadogSite
 import com.jonathangunawan.smartcar.domain.model.LlmProviderPreset
+import com.jonathangunawan.smartcar.domain.model.LogLevel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -49,6 +51,12 @@ class DataStoreSettingsRepository(
         val TWILIO_FROM_NUMBER = stringPreferencesKey("twilio_from_number")
         val TWILIO_TO_NUMBER = stringPreferencesKey("twilio_to_number")
         val TWILIO_CONTENT_SID = stringPreferencesKey("twilio_content_sid")
+        val DATADOG_ENABLED = booleanPreferencesKey("datadog_enabled")
+        val DATADOG_SITE = stringPreferencesKey("datadog_site")
+        val DATADOG_API_KEY = stringPreferencesKey("datadog_api_key")
+        val DATADOG_SERVICE_NAME = stringPreferencesKey("datadog_service_name")
+        val DATADOG_ENV = stringPreferencesKey("datadog_env")
+        val DATADOG_MIN_LEVEL = stringPreferencesKey("datadog_min_level")
     }
 
     override val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
@@ -79,7 +87,13 @@ class DataStoreSettingsRepository(
             twilioAuthToken = prefs[Keys.TWILIO_AUTH_TOKEN] ?: defaultSettings.twilioAuthToken,
             twilioFromNumber = prefs[Keys.TWILIO_FROM_NUMBER] ?: defaultSettings.twilioFromNumber,
             twilioToNumber = prefs[Keys.TWILIO_TO_NUMBER] ?: defaultSettings.twilioToNumber,
-            twilioContentSid = prefs[Keys.TWILIO_CONTENT_SID] ?: defaultSettings.twilioContentSid
+            twilioContentSid = prefs[Keys.TWILIO_CONTENT_SID] ?: defaultSettings.twilioContentSid,
+            datadogEnabled = prefs[Keys.DATADOG_ENABLED] ?: defaultSettings.datadogEnabled,
+            datadogSite = DatadogSite.fromId(prefs[Keys.DATADOG_SITE]),
+            datadogApiKey = prefs[Keys.DATADOG_API_KEY] ?: defaultSettings.datadogApiKey,
+            datadogServiceName = prefs[Keys.DATADOG_SERVICE_NAME] ?: defaultSettings.datadogServiceName,
+            datadogEnv = prefs[Keys.DATADOG_ENV] ?: defaultSettings.datadogEnv,
+            datadogMinLevel = LogLevel.fromId(prefs[Keys.DATADOG_MIN_LEVEL])
         ).normalized()
     }
 
@@ -110,6 +124,12 @@ class DataStoreSettingsRepository(
             prefs[Keys.TWILIO_FROM_NUMBER] = clean.twilioFromNumber
             prefs[Keys.TWILIO_TO_NUMBER] = clean.twilioToNumber
             prefs[Keys.TWILIO_CONTENT_SID] = clean.twilioContentSid
+            prefs[Keys.DATADOG_ENABLED] = clean.datadogEnabled
+            prefs[Keys.DATADOG_SITE] = clean.datadogSite.id
+            prefs[Keys.DATADOG_API_KEY] = clean.datadogApiKey
+            prefs[Keys.DATADOG_SERVICE_NAME] = clean.datadogServiceName
+            prefs[Keys.DATADOG_ENV] = clean.datadogEnv
+            prefs[Keys.DATADOG_MIN_LEVEL] = clean.datadogMinLevel.id
         }
     }
 }
