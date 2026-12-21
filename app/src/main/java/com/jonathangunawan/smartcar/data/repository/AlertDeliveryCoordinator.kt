@@ -1,6 +1,8 @@
 package com.jonathangunawan.smartcar.data.repository
 
 import com.jonathangunawan.smartcar.data.local.AlertOutboxStore
+import com.jonathangunawan.smartcar.data.remote.TwilioDeliveryException
+import com.jonathangunawan.smartcar.data.remote.TwilioSendResult
 import com.jonathangunawan.smartcar.data.remote.TwilioWhatsAppClient
 import com.jonathangunawan.smartcar.domain.model.AlertChannel
 import com.jonathangunawan.smartcar.domain.model.AlertDeliveryStatus
@@ -30,14 +32,15 @@ enum class FlushOutcome {
 
 sealed interface AlertTestOutcome {
     data class Delivered(val sid: String) : AlertTestOutcome
+    data class Verifying(val sid: String, val note: String) : AlertTestOutcome
     data class QueuedForRetry(val reason: String) : AlertTestOutcome
     data class ConfigError(val reason: String) : AlertTestOutcome
 }
 
 /**
  * Mengoordinasikan antrean persisten Outbox (Store-and-Forward) ke WhatsApp Twilio.
- * Saat gagal kirim / offline, backoff bertahap 10s -> 20s -> 40s lalu mentok di 60 detik
- * dan terus mencoba ulang setiap 60 detik tanpa pernah berstatus dead-letter.
+ * Memverifikasi status aktual pengiriman Message SID di Twilio (`queued` -> `delivered` vs `failed`/`63015`)
+ * sehingga kegagalan asinkron tetap masuk antrean retry tetap tiap 30 detik.
  */
 class AlertDeliveryCoordinator(
     private val outboxStore: AlertOutboxStore,
@@ -47,7 +50,8 @@ class AlertDeliveryCoordinator(
     private val baseUrlOverride: String? = null,
     private val timeProvider: () -> Long = { System.currentTimeMillis() },
     private val dedupCooldownMs: Long = DEFAULT_DEDUP_COOLDOWN_MS,
-    private val enableForegroundRetryLoop: Boolean = true
+    private val enableForegroundRetryLoop: Boolean = true,
+    private val statusPollDelaysMs: List<Long> = DEFAULT_STATUS_POLL_DELAYS_MS
 ) {
     private val flushMutex = Mutex()
     private val retryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -115,7 +119,7 @@ class AlertDeliveryCoordinator(
                 channel = AlertChannel.WHATSAPP_TWILIO,
                 severity = AlertSeverity.ERROR,
                 title = "[SMART CAR TEST] Alert Error WhatsApp",
-                body = "Waktu: $formattedTime\nStatus: Simulasi error berhasil masuk Outbox & terhubung ke Twilio.",
+                body = "Waktu: $formattedTime\nStatus: Tes pengiriman alert WhatsApp melalui antrean Outbox Smart Car.",
                 status = AlertDeliveryStatus.PENDING,
                 createdAtMs = now,
                 updatedAtMs = now
@@ -129,14 +133,32 @@ class AlertDeliveryCoordinator(
             scheduleWorkerOnRetry = true
         )
 
+        val recordAfterFlush = outboxStore.records.value.firstOrNull { it.id == rowId }
+            ?: outboxStore.getDueRecords(Long.MAX_VALUE, limit = 50).firstOrNull { it.id == rowId }
         val stats = outboxStore.stats.value
-        val stillQueued = outboxStore.getDueRecords(Long.MAX_VALUE, limit = 50).any { it.id == rowId }
-        if (!stillQueued) {
-            AlertTestOutcome.Delivered(sid = "sent")
-        } else {
-            AlertTestOutcome.QueuedForRetry(
-                stats.lastError ?: "Belum terkirim; terus dicoba ulang tiap maks 60 detik"
-            )
+
+        when {
+            recordAfterFlush == null || recordAfterFlush.status == AlertDeliveryStatus.SENT -> {
+                AlertTestOutcome.Delivered(sid = recordAfterFlush?.twilioSid ?: "sent")
+            }
+            recordAfterFlush.status == AlertDeliveryStatus.VERIFYING -> {
+                val sid = recordAfterFlush.twilioSid.orEmpty()
+                AlertTestOutcome.Verifying(
+                    sid = sid,
+                    note = recordAfterFlush.lastError ?: "Menunggu konfirmasi delivery dari Twilio"
+                )
+            }
+            else -> {
+                val rawReason = recordAfterFlush.lastError
+                    ?: stats.lastError
+                    ?: "Belum terkirim; terus dicoba ulang tiap 30 detik"
+                val reason = if (!settings.whatsappAlertEnabled) {
+                    "$rawReason · Aktifkan toggle Kirim error ke WhatsApp agar scheduler retry berjalan"
+                } else {
+                    rawReason
+                }
+                AlertTestOutcome.QueuedForRetry(reason)
+            }
         }
     }
 
@@ -170,9 +192,9 @@ class AlertDeliveryCoordinator(
         }
 
     fun computeNextDelayMs(): Long {
-        val earliestAt = outboxStore.getEarliestNextRetryAtMs() ?: return BASE_RETRY_DELAY_MS
+        val earliestAt = outboxStore.getEarliestNextRetryAtMs() ?: return FIXED_RETRY_INTERVAL_MS
         val remaining = earliestAt - timeProvider()
-        return remaining.coerceIn(MIN_SCHEDULE_DELAY_MS, MAX_RETRY_DELAY_MS)
+        return remaining.coerceIn(MIN_SCHEDULE_DELAY_MS, FIXED_RETRY_INTERVAL_MS)
     }
 
     private suspend fun flushPendingInternal(
@@ -191,27 +213,10 @@ class AlertDeliveryCoordinator(
             val records = outboxStore.getDueRecords(dueThreshold)
 
             for (record in records) {
-                val sendResult = twilioClient.sendWhatsAppMessage(
-                    settings = settings,
-                    title = record.title,
-                    bodyText = record.body,
-                    baseUrlOverride = baseUrlOverride
-                )
-                val attemptNow = timeProvider()
-                if (sendResult.isSuccess) {
-                    outboxStore.markSent(record.id, attemptNow)
+                if (!record.twilioSid.isNullOrBlank()) {
+                    verifyExistingMessage(record, settings)
                 } else {
-                    val err = sendResult.exceptionOrNull()
-                    val nextAttempt = record.attemptCount + 1
-                    val backoffMs = computeBackoffMs(nextAttempt)
-                    outboxStore.markFailedAttempt(
-                        id = record.id,
-                        attemptCount = nextAttempt,
-                        nextRetryAtMs = attemptNow + backoffMs,
-                        error = err?.message ?: "Pengiriman gagal",
-                        deadLetter = false,
-                        nowMs = attemptNow
-                    )
+                    sendAndVerifyRecord(record, settings)
                 }
             }
 
@@ -237,29 +242,204 @@ class AlertDeliveryCoordinator(
         return outcome
     }
 
+    private suspend fun sendAndVerifyRecord(
+        record: AlertOutboxRecord,
+        settings: AppSettings
+    ) {
+        val sendResult = twilioClient.sendWhatsAppMessage(
+            settings = settings,
+            title = record.title,
+            bodyText = record.body,
+            baseUrlOverride = baseUrlOverride
+        )
+        val postNow = timeProvider()
+
+        if (sendResult.isFailure) {
+            markFailedWithBackoff(
+                record = record,
+                errorMsg = sendResult.exceptionOrNull()?.message ?: "Pengiriman gagal",
+                nowMs = postNow
+            )
+            return
+        }
+
+        val postResult = sendResult.getOrThrow()
+        if (postResult.isConfirmedDelivered) {
+            outboxStore.markSent(record.id, postNow)
+            return
+        }
+
+        if (postResult.sid.isBlank()) {
+            outboxStore.markSent(record.id, postNow)
+            return
+        }
+
+        var latestStatus = postResult
+        for (pollDelayMs in statusPollDelaysMs) {
+            if (pollDelayMs > 0L) {
+                delay(pollDelayMs)
+            }
+            val fetchResult = twilioClient.fetchMessageStatus(
+                settings = settings,
+                messageSid = postResult.sid,
+                baseUrlOverride = baseUrlOverride
+            )
+            val checkNow = timeProvider()
+            if (fetchResult.isSuccess) {
+                latestStatus = fetchResult.getOrThrow()
+                if (latestStatus.isConfirmedDelivered) {
+                    outboxStore.markSent(record.id, checkNow)
+                    return
+                }
+                if (latestStatus.isTerminalFailure) {
+                    markFailedWithBackoff(
+                        record = record,
+                        errorMsg = TwilioWhatsAppClient.formatDeliveryFailureReason(latestStatus),
+                        nowMs = checkNow
+                    )
+                    return
+                }
+            } else {
+                val err = fetchResult.exceptionOrNull() as? TwilioDeliveryException
+                if (err != null && !err.isRetryable) {
+                    markFailedWithBackoff(
+                        record = record,
+                        errorMsg = err.message ?: "Verifikasi Twilio gagal",
+                        nowMs = checkNow
+                    )
+                    return
+                }
+                break
+            }
+        }
+
+        val checkNow = timeProvider()
+        outboxStore.markAwaitingConfirmation(
+            id = record.id,
+            twilioSid = postResult.sid,
+            sidCreatedAtMs = postNow,
+            nextCheckAtMs = checkNow + VERIFY_POLL_DELAY_MS,
+            note = formatAwaitingNote(latestStatus),
+            nowMs = checkNow
+        )
+    }
+
+    private suspend fun verifyExistingMessage(
+        record: AlertOutboxRecord,
+        settings: AppSettings
+    ) {
+        val sid = record.twilioSid ?: return
+        val fetchResult = twilioClient.fetchMessageStatus(
+            settings = settings,
+            messageSid = sid,
+            baseUrlOverride = baseUrlOverride
+        )
+        val checkNow = timeProvider()
+
+        if (fetchResult.isSuccess) {
+            val statusRes = fetchResult.getOrThrow()
+            val sidAgeMs = (checkNow - record.twilioSidCreatedAtMs).coerceAtLeast(0L)
+            when {
+                statusRes.isConfirmedDelivered -> {
+                    outboxStore.markSent(record.id, checkNow)
+                }
+                statusRes.isTerminalFailure -> {
+                    markFailedWithBackoff(
+                        record = record,
+                        errorMsg = TwilioWhatsAppClient.formatDeliveryFailureReason(statusRes),
+                        nowMs = checkNow
+                    )
+                }
+                statusRes.isSentToChannel && sidAgeMs >= SENT_HANDOFF_GRACE_MS -> {
+                    // Sudah diteruskan ke server Meta WhatsApp tanpa ditolak (>25 dtk) -> tandai terkirim
+                    outboxStore.markSent(record.id, checkNow)
+                }
+                sidAgeMs >= QUEUED_STUCK_TIMEOUT_MS -> {
+                    markFailedWithBackoff(
+                        record = record,
+                        errorMsg = "Konfirmasi status Twilio melebihi batas waktu (${statusRes.status})",
+                        nowMs = checkNow
+                    )
+                }
+                else -> {
+                    outboxStore.markAwaitingConfirmation(
+                        id = record.id,
+                        twilioSid = sid,
+                        sidCreatedAtMs = record.twilioSidCreatedAtMs,
+                        nextCheckAtMs = checkNow + VERIFY_POLL_DELAY_MS,
+                        note = formatAwaitingNote(statusRes),
+                        nowMs = checkNow
+                    )
+                }
+            }
+        } else {
+            val err = fetchResult.exceptionOrNull() as? TwilioDeliveryException
+            val sidAgeMs = (checkNow - record.twilioSidCreatedAtMs).coerceAtLeast(0L)
+            if ((err != null && !err.isRetryable) || sidAgeMs >= QUEUED_STUCK_TIMEOUT_MS) {
+                markFailedWithBackoff(
+                    record = record,
+                    errorMsg = err?.message ?: "Verifikasi status Twilio gagal",
+                    nowMs = checkNow
+                )
+            } else {
+                outboxStore.markAwaitingConfirmation(
+                    id = record.id,
+                    twilioSid = sid,
+                    sidCreatedAtMs = record.twilioSidCreatedAtMs,
+                    nextCheckAtMs = checkNow + VERIFY_POLL_DELAY_MS,
+                    note = err?.message ?: "Menunggu konfirmasi Twilio...",
+                    nowMs = checkNow
+                )
+            }
+        }
+    }
+
+    private fun markFailedWithBackoff(
+        record: AlertOutboxRecord,
+        errorMsg: String,
+        nowMs: Long
+    ) {
+        val nextAttempt = record.attemptCount + 1
+        val backoffMs = computeBackoffMs(nextAttempt)
+        outboxStore.markFailedAttempt(
+            id = record.id,
+            attemptCount = nextAttempt,
+            nextRetryAtMs = nowMs + backoffMs,
+            error = errorMsg,
+            deadLetter = false,
+            nowMs = nowMs
+        )
+    }
+
+    private fun formatAwaitingNote(result: TwilioSendResult): String {
+        return "Status Twilio: ${result.status} · Mengecek delivery WhatsApp"
+    }
+
     private fun scheduleForegroundRetry(delayMs: Long) {
         if (!enableForegroundRetryLoop) return
         foregroundRetryJob?.cancel()
         foregroundRetryJob = retryScope.launch {
-            delay(delayMs.coerceIn(MIN_SCHEDULE_DELAY_MS, MAX_RETRY_DELAY_MS))
+            delay(delayMs.coerceIn(MIN_SCHEDULE_DELAY_MS, FIXED_RETRY_INTERVAL_MS))
             flushPending(ignoreBackoffWindow = false)
         }
     }
 
-    private fun computeBackoffMs(attemptCount: Int): Long {
-        val shift = (attemptCount - 1).coerceIn(0, 3)
-        return minOf(BASE_RETRY_DELAY_MS * (1L shl shift), MAX_RETRY_DELAY_MS)
+    private fun computeBackoffMs(@Suppress("UNUSED_PARAMETER") attemptCount: Int): Long {
+        return FIXED_RETRY_INTERVAL_MS
     }
 
     private fun formatTimestamp(epochMs: Long): String {
-        val formatter = SimpleDateFormat("dd MMM HH:mm:ss", Locale.getDefault())
+        val formatter = SimpleDateFormat(AlertOutboxRecord.TIMESTAMP_PATTERN, Locale.getDefault())
         return formatter.format(Date(epochMs))
     }
 
     companion object {
-        const val DEFAULT_DEDUP_COOLDOWN_MS = 5_000L
-        const val BASE_RETRY_DELAY_MS = 10_000L
-        const val MAX_RETRY_DELAY_MS = 60_000L
+        const val DEFAULT_DEDUP_COOLDOWN_MS = 1_500L
+        const val FIXED_RETRY_INTERVAL_MS = 30_000L
+        const val VERIFY_POLL_DELAY_MS = 5_000L
+        const val SENT_HANDOFF_GRACE_MS = 25_000L
+        const val QUEUED_STUCK_TIMEOUT_MS = 90_000L
         private const val MIN_SCHEDULE_DELAY_MS = 1_000L
+        val DEFAULT_STATUS_POLL_DELAYS_MS = listOf(800L, 1_500L)
     }
 }

@@ -15,8 +15,7 @@ import java.util.concurrent.TimeUnit
 /**
  * Worker background Jetpack WorkManager untuk mengirim ulang antrean error WhatsApp
  * secara otomatis saat koneksi internet tersedia meski aplikasi sempat ditutup.
- * Penjadwalan dilakukan manual lewat setInitialDelay agar jeda maksimal mentok di 60 detik
- * dan terus retry tanpa batas.
+ * Menghormati jadwal retry (`nextRetryAtMs`) yang sudah ditetapkan setiap 30 detik.
  */
 class AlertOutboxWorker(
     appContext: Context,
@@ -27,7 +26,7 @@ class AlertOutboxWorker(
         val app = applicationContext as? SmartCarApplication ?: return Result.failure()
         val coordinator = app.container.alertDeliveryCoordinator
         val outcome = coordinator.flushPending(
-            ignoreBackoffWindow = true,
+            ignoreBackoffWindow = false,
             scheduleWorkerOnRetry = false
         )
         if (outcome == FlushOutcome.NEEDS_RETRY) {
@@ -51,11 +50,11 @@ class AlertOutboxWorker(
             val builder = OneTimeWorkRequestBuilder<AlertOutboxWorker>()
                 .setConstraints(constraints)
             if (delayMs > 0L) {
-                builder.setInitialDelay(delayMs.coerceAtMost(60_000L), TimeUnit.MILLISECONDS)
+                builder.setInitialDelay(delayMs.coerceIn(1_000L, 30_000L), TimeUnit.MILLISECONDS)
             }
 
             WorkManager.getInstance(context.applicationContext)
-                .enqueueUniqueWork(UNIQUE_WORK_NAME, ExistingWorkPolicy.APPEND_OR_REPLACE, builder.build())
+                .enqueueUniqueWork(UNIQUE_WORK_NAME, ExistingWorkPolicy.REPLACE, builder.build())
         }
     }
 }
