@@ -6,6 +6,7 @@ import com.jonathangunawan.smartcar.domain.model.AiEngineMode
 import com.jonathangunawan.smartcar.domain.model.AlertOutboxRecord
 import com.jonathangunawan.smartcar.domain.model.AlertOutboxStats
 import com.jonathangunawan.smartcar.domain.model.AppSettings
+import com.jonathangunawan.smartcar.domain.model.DatadogPipelineStats
 import com.jonathangunawan.smartcar.domain.model.TelemetryState
 
 @Immutable
@@ -29,5 +30,7 @@ data class SmartCarUiState(
     val rangeAlertTick: Int = 0,
     val outboxStats: AlertOutboxStats = AlertOutboxStats(),
     val outboxRecords: List<AlertOutboxRecord> = emptyList(),
-    val twilioTestStatus: String? = null
+    val twilioTestStatus: String? = null,
+    val datadogStats: DatadogPipelineStats = DatadogPipelineStats(),
+    val datadogTestStatus: String? = null
 )

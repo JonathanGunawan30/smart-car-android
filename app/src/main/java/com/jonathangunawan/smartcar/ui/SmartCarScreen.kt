@@ -83,6 +83,8 @@ fun SmartCarRoute(
         onRetryOutboxAlerts = viewModel::onRetryOutboxAlerts,
         onClearSentOutbox = viewModel::onClearSentOutboxAlerts,
         onClearAllOutbox = viewModel::onClearAllOutboxAlerts,
+        onSendTestDatadog = viewModel::onSendTestDatadogLog,
+        onFlushDatadog = viewModel::onFlushDatadogLogs,
         onSaveSettings = viewModel::onSaveSettings,
         onSelectRobotMode = { mode ->
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -131,6 +133,8 @@ fun SmartCarScreen(
     onRetryOutboxAlerts: () -> Unit = {},
     onClearSentOutbox: () -> Unit = {},
     onClearAllOutbox: () -> Unit = {},
+    onSendTestDatadog: (AppSettings) -> Unit = {},
+    onFlushDatadog: () -> Unit = {},
     onSaveSettings: (AppSettings) -> Unit = {},
     onSelectRobotMode: (RobotMode) -> Unit = {},
     onSelectAiMode: (AiEngineMode) -> Unit = {},
@@ -331,11 +335,15 @@ fun SmartCarScreen(
                 outboxStats = uiState.outboxStats,
                 outboxRecords = uiState.outboxRecords,
                 twilioTestStatus = uiState.twilioTestStatus,
+                datadogStats = uiState.datadogStats,
+                datadogTestStatus = uiState.datadogTestStatus,
                 onLiveUpdate = onUpdateSettingsLive,
                 onSendTestWhatsApp = onSendTestWhatsApp,
                 onRetryOutboxAlerts = onRetryOutboxAlerts,
                 onClearSentOutbox = onClearSentOutbox,
                 onClearAllOutbox = onClearAllOutbox,
+                onSendTestDatadog = onSendTestDatadog,
+                onFlushDatadog = onFlushDatadog,
                 onSaveAndClose = onSaveSettings
             )
         }

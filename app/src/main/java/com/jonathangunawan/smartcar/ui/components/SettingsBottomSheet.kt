@@ -66,7 +66,10 @@ import com.jonathangunawan.smartcar.domain.model.AlertDeliveryStatus
 import com.jonathangunawan.smartcar.domain.model.AlertOutboxRecord
 import com.jonathangunawan.smartcar.domain.model.AlertOutboxStats
 import com.jonathangunawan.smartcar.domain.model.AppSettings
+import com.jonathangunawan.smartcar.domain.model.DatadogPipelineStats
+import com.jonathangunawan.smartcar.domain.model.DatadogSite
 import com.jonathangunawan.smartcar.domain.model.LlmProviderPreset
+import com.jonathangunawan.smartcar.domain.model.LogLevel
 import com.jonathangunawan.smartcar.ui.theme.AccentInk
 import com.jonathangunawan.smartcar.ui.theme.AccentOnPrimary
 import com.jonathangunawan.smartcar.ui.theme.AccentPrimary
@@ -101,17 +104,22 @@ fun SettingsSheetContent(
     outboxStats: AlertOutboxStats = AlertOutboxStats(),
     outboxRecords: List<AlertOutboxRecord> = emptyList(),
     twilioTestStatus: String? = null,
+    datadogStats: DatadogPipelineStats = DatadogPipelineStats(),
+    datadogTestStatus: String? = null,
     onLiveUpdate: (AppSettings) -> Unit,
     onSendTestWhatsApp: (AppSettings) -> Unit = {},
     onRetryOutboxAlerts: () -> Unit = {},
     onClearSentOutbox: () -> Unit = {},
     onClearAllOutbox: () -> Unit = {},
+    onSendTestDatadog: (AppSettings) -> Unit = {},
+    onFlushDatadog: () -> Unit = {},
     onSaveAndClose: (AppSettings) -> Unit
 ) {
     var activeTab by remember { mutableStateOf(SheetTab.SETTINGS) }
     var draft by remember { mutableStateOf(currentSettings) }
     var showApiKey by remember { mutableStateOf(false) }
     var showTwilioToken by remember { mutableStateOf(false) }
+    var showDatadogKey by remember { mutableStateOf(false) }
 
     var msPerMeterText by remember { mutableStateOf(currentSettings.msPerMeter.toString()) }
     var msPerCmText by remember { mutableStateOf(currentSettings.msPerCm.toString()) }
@@ -531,6 +539,167 @@ fun SettingsSheetContent(
                                 label = "Kirim ulang antrean",
                                 selected = false,
                                 onClick = onRetryOutboxAlerts
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                HorizontalDivider(thickness = 1.dp, color = HairlineBorder)
+            }
+        }
+
+        item(key = "datadog") {
+            Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                SectionHeader("Datadog Logs")
+                Spacer(modifier = Modifier.height(8.dp))
+
+                SettingsToggleRow(
+                    title = "Kirim log terstruktur ke Datadog",
+                    checked = draft.datadogEnabled,
+                    onCheckedChange = { updateAndPersistLive(draft.copy(datadogEnabled = it)) }
+                )
+
+                SmoothExpandSection(visible = draft.datadogEnabled) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Site Datadog",
+                            color = TextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            DatadogSite.entries.forEach { site ->
+                                QuickPresetChip(
+                                    label = site.shortLabel,
+                                    selected = draft.datadogSite == site,
+                                    onClick = { updateAndPersistLive(draft.copy(datadogSite = site)) }
+                                )
+                            }
+                        }
+                    }
+
+                    CompactInputField(
+                        label = "Datadog API Key",
+                        value = draft.datadogApiKey,
+                        placeholder = "API Key (32 karakter hex)",
+                        onValueChange = { draft = draft.copy(datadogApiKey = it) },
+                        isPassword = !showDatadogKey,
+                        trailingAction = {
+                            TextButton(
+                                onClick = { showDatadogKey = !showDatadogKey },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = if (showDatadogKey) "Tutup" else "Lihat",
+                                    color = AccentInk,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
+                    )
+
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Level minimum log",
+                            color = TextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            LogLevel.entries.forEach { lvl ->
+                                QuickPresetChip(
+                                    label = lvl.label,
+                                    selected = draft.datadogMinLevel == lvl,
+                                    onClick = { updateAndPersistLive(draft.copy(datadogMinLevel = lvl)) }
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CompactInputField(
+                            label = "Service",
+                            value = draft.datadogServiceName,
+                            placeholder = AppSettings.DEFAULT_DATADOG_SERVICE,
+                            onValueChange = { draft = draft.copy(datadogServiceName = it) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        CompactInputField(
+                            label = "Environment",
+                            value = draft.datadogEnv,
+                            placeholder = AppSettings.DEFAULT_DATADOG_ENV,
+                            onValueChange = { draft = draft.copy(datadogEnv = it) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = BgRecessed,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, HairlineBorder)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Datadog: ${datadogStats.sentCount} terkirim · ${datadogStats.queuedCount} di buffer",
+                                style = TelemetryValueStyle,
+                                color = when {
+                                    datadogStats.lastError != null -> StatusWarning
+                                    datadogStats.sentCount > 0 -> StatusConnected
+                                    else -> TextSecondary
+                                },
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            val ddDetail = datadogTestStatus ?: datadogStats.lastError
+                            if (!ddDetail.isNullOrBlank()) {
+                                Text(
+                                    text = ddDetail,
+                                    color = TextSecondary,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        QuickPresetChip(
+                            label = "Tes kirim log",
+                            selected = true,
+                            onClick = {
+                                val normalized = buildNormalizedDraft()
+                                draft = normalized
+                                onSendTestDatadog(normalized)
+                            }
+                        )
+                        if (datadogStats.queuedCount > 0) {
+                            QuickPresetChip(
+                                label = "Kirim batch (${datadogStats.queuedCount})",
+                                selected = false,
+                                onClick = onFlushDatadog
                             )
                         }
                     }
