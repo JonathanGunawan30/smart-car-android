@@ -816,12 +816,12 @@ class SmartCarViewModel(
                     reportOperationalError(
                         dedupKey = "ai_failed:$aiKeyHash",
                         title = "AI Command Gagal",
-                        detail = "Input: \"${trimmed.take(80)}\" · Penyebab: ${resolution.errorMessage}",
+                        detail = "Input: \"${trimmed.take(120)}\" · Penyebab: ${resolution.errorMessage}",
                         traceId = traceId,
                         extraAttributes = mapOf(
                             "ai_mode" to snapshot.aiMode.name,
                             "source" to resolution.source.name,
-                            "input" to trimmed.take(120)
+                            "input" to trimmed.take(300)
                         )
                     )
                     voiceFeedbackManager.speak(resolution.voiceReply, snapshot.settings.ttsEnabled)
@@ -837,34 +837,39 @@ class SmartCarViewModel(
                         )
                     }
                     val actionsSummary = resolution.actions.joinToString(",") { it.javaClass.simpleName }
+                    val spansSummary = resolution.debugSteps.joinToString(" | ") {
+                        "${it.intent}(${String.format(java.util.Locale.US, "%.2f", it.confidence)}):${it.clause}"
+                    }
                     if (!resolution.fallbackReason.isNullOrBlank()) {
                         val fbHash = "${trimmed.lowercase()}|${resolution.fallbackReason}".hashCode()
                         reportOperationalError(
                             dedupKey = "ai_fallback:$fbHash",
                             title = "LLM Gagal (Fallback ke ML Offline)",
-                            detail = "Input: \"${trimmed.take(80)}\" · Penyebab: ${resolution.fallbackReason}",
+                            detail = "Input: \"${trimmed.take(120)}\" · Penyebab: ${resolution.fallbackReason}",
                             traceId = traceId,
-                            extraAttributes = mapOf(
-                                "ai_mode" to snapshot.aiMode.name,
-                                "source" to resolution.source.name,
-                                "actions" to actionsSummary,
-                                "step_count" to resolution.actions.size,
-                                "input" to trimmed.take(120)
-                            )
+                            extraAttributes = buildMap {
+                                put("ai_mode", snapshot.aiMode.name)
+                                put("source", resolution.source.name)
+                                put("actions", actionsSummary)
+                                put("step_count", resolution.actions.size)
+                                put("input", trimmed.take(300))
+                                if (spansSummary.isNotEmpty()) put("spans", spansSummary)
+                            }
                         )
                     } else {
                         datadogLogPipeline?.info(
                             category = "VOICE_AI",
-                            message = "Perintah diproses ${resolution.source.name}: \"${trimmed.take(50)}\" (${resolution.actions.size} aksi) trace=${traceId.take(8)}",
-                            attributes = mapOf(
-                                "trace_id" to traceId,
-                                "ai_mode" to snapshot.aiMode.name,
-                                "source" to resolution.source.name,
-                                "step_count" to resolution.actions.size,
-                                "actions" to actionsSummary,
-                                "input" to trimmed.take(120),
-                                "reply" to resolution.voiceReply.take(80)
-                            )
+                            message = "Perintah diproses ${resolution.source.name}: \"${trimmed.take(120)}\" (${resolution.actions.size} aksi) trace=${traceId.take(8)}",
+                            attributes = buildMap {
+                                put("trace_id", traceId)
+                                put("ai_mode", snapshot.aiMode.name)
+                                put("source", resolution.source.name)
+                                put("step_count", resolution.actions.size)
+                                put("actions", actionsSummary)
+                                put("input", trimmed.take(300))
+                                put("reply", resolution.voiceReply.take(160))
+                                if (spansSummary.isNotEmpty()) put("spans", spansSummary)
+                            }
                         )
                     }
 
