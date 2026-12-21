@@ -9,15 +9,25 @@ import com.jonathangunawan.smartcar.domain.model.RobotMode
 import kotlin.math.roundToInt
 
 object ActionParameterExtractor {
-    private val cmRegex = Regex("""\b(?:cm|centimeter|sentimeter)\b""")
-    private val meterRegex = Regex("""\b(?:meter|m)\b""")
-    private val minuteRegex = Regex("""\bmenit\b""")
-    private val secondRegex = Regex("""\b(?:detik|sekon)\b""")
-    private val degreeRegex = Regex("""\bderajat\b""")
-    private val percentRegex = Regex("""\bpersen\b""")
+    private val cmRegex = Regex("""\b(?:cm|centimeters?|sentimeter|senti|centi)\b""")
+    private val meterRegex = Regex("""\b(?:meters?|metres?|m)\b""")
+    private val minuteRegex = Regex("""\b(?:menit|minutes?|mins?)\b""")
+    private val secondRegex = Regex("""\b(?:detik|sekon|dtk|seconds?|secs?|s)\b""")
+    private val degreeRegex = Regex("""\b(?:derajat|drajat|degrees?|deg)\b""")
+    private val percentRegex = Regex("""\b(?:persen|percent|pct)\b""")
 
-    private val slowKeywords = listOf("pelan", "rendah", "kurangi")
-    private val mediumKeywords = listOf("sedang", "normal", "standar")
+    private val uturnRegex = Regex(
+        """\b(?:putar\s+balik|puter\s+balik|muter\s+balik|balik\s+arah|balik\s+kanan|balik\s+kiri|u\s+turn|uturn|turn\s+around|flip\s+around)\b"""
+    )
+    private val nudgePhrases = listOf(
+        "a bit", "a little", "slightly", "dikit", "sedikit", "sebentar", "bentar"
+    )
+
+    private val slowKeywords = listOf(
+        "pelan", "rendah", "kurangi", "kurangin", "turunin", "turunkan",
+        "perlambat", "lebih pelan", "lambat", "santai", "slow", "slower", "low", "reduce"
+    )
+    private val mediumKeywords = listOf("sedang", "normal", "standar", "medium", "default", "half")
 
     fun extract(
         intent: IntentLabel,
@@ -25,10 +35,9 @@ object ActionParameterExtractor {
         settings: AppSettings = AppSettings()
     ): RobotAction? {
         val cal = settings.normalized()
-        val text = clause.lowercase()
-            .replace("°", " derajat ")
-            .replace("%", " persen ")
+        val text = TextNormalizer.normalizeRawForSequence(clause)
         val value = TextNormalizer.extractNumericValue(text)
+        val hasNudge = nudgePhrases.any { it in text }
         val msPerDegree = cal.turn90DegMs / 90.0
         val maxDur = cal.maxActionDurationMs
 
@@ -40,7 +49,14 @@ object ActionParameterExtractor {
                     MoveDirection.BACKWARD
                 }
                 if (value == null) {
-                    RobotAction.Move(direction = direction, durationMs = null)
+                    if (hasNudge) {
+                        RobotAction.Move(
+                            direction = direction,
+                            durationMs = (cal.msPerCm * 25).coerceIn(250, maxDur)
+                        )
+                    } else {
+                        RobotAction.Move(direction = direction, durationMs = null)
+                    }
                 } else {
                     val rawDuration = when {
                         cmRegex.containsMatchIn(text) -> value * cal.msPerCm
@@ -62,10 +78,12 @@ object ActionParameterExtractor {
                     MoveDirection.RIGHT
                 }
                 if (value == null) {
-                    RobotAction.Move(
-                        direction = direction,
-                        durationMs = cal.turn90DegMs.coerceIn(100, maxDur)
-                    )
+                    val dur = when {
+                        uturnRegex.containsMatchIn(text) -> (cal.turn90DegMs * 2).coerceIn(100, maxDur)
+                        hasNudge -> (cal.turn90DegMs * 0.45).roundToInt().coerceIn(150, maxDur)
+                        else -> cal.turn90DegMs.coerceIn(100, maxDur)
+                    }
+                    RobotAction.Move(direction = direction, durationMs = dur)
                 } else {
                     val rawDuration = when {
                         secondRegex.containsMatchIn(text) -> value * 1_000.0
@@ -81,7 +99,11 @@ object ActionParameterExtractor {
 
             IntentLabel.STOP -> {
                 if (value == null) {
-                    RobotAction.Stop(durationMs = null)
+                    if (hasNudge) {
+                        RobotAction.Stop(durationMs = 1500.coerceIn(100, maxDur))
+                    } else {
+                        RobotAction.Stop(durationMs = null)
+                    }
                 } else {
                     val rawDuration = if (minuteRegex.containsMatchIn(text)) {
                         value * 60_000.0
@@ -117,12 +139,10 @@ object ActionParameterExtractor {
     }
 
     fun toNarratedStep(action: RobotAction, clause: String? = null): ActionStep {
-        val text = clause?.lowercase()
-            ?.replace("°", " derajat ")
-            ?.replace("%", " persen ")
-            .orEmpty()
+        val text = if (!clause.isNullOrBlank()) TextNormalizer.normalizeRawForSequence(clause) else ""
         val value = if (text.isNotEmpty()) TextNormalizer.extractNumericValue(text) else null
         val formattedVal = value?.let { formatReadableNumber(it) }
+        val hasNudge = text.isNotEmpty() && nudgePhrases.any { it in text }
 
         val cue = when (action) {
             is RobotAction.Move -> {
@@ -133,6 +153,10 @@ object ActionParameterExtractor {
                     formattedVal != null && minuteRegex.containsMatchIn(text) -> "$verb $formattedVal menit"
                     formattedVal != null && secondRegex.containsMatchIn(text) -> "$verb $formattedVal detik"
                     formattedVal != null && degreeRegex.containsMatchIn(text) -> "$verb $formattedVal derajat"
+                    formattedVal == null &&
+                        (action.direction == MoveDirection.LEFT || action.direction == MoveDirection.RIGHT) &&
+                        uturnRegex.containsMatchIn(text) -> "Putar balik 180 derajat"
+                    formattedVal == null && hasNudge -> "$verb sedikit"
                     else -> verb
                 }
             }
