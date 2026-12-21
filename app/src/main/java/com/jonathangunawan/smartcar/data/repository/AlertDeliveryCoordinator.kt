@@ -10,6 +10,7 @@ import com.jonathangunawan.smartcar.domain.model.AlertOutboxRecord
 import com.jonathangunawan.smartcar.domain.model.AlertOutboxStats
 import com.jonathangunawan.smartcar.domain.model.AlertSeverity
 import com.jonathangunawan.smartcar.domain.model.AppSettings
+import com.jonathangunawan.smartcar.domain.model.LogLevel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -23,6 +24,7 @@ import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 
 enum class FlushOutcome {
     DONE,
@@ -51,7 +53,8 @@ class AlertDeliveryCoordinator(
     private val timeProvider: () -> Long = { System.currentTimeMillis() },
     private val dedupCooldownMs: Long = DEFAULT_DEDUP_COOLDOWN_MS,
     private val enableForegroundRetryLoop: Boolean = true,
-    private val statusPollDelaysMs: List<Long> = DEFAULT_STATUS_POLL_DELAYS_MS
+    private val statusPollDelaysMs: List<Long> = DEFAULT_STATUS_POLL_DELAYS_MS,
+    private val onEventLog: ((LogLevel, String, String, Map<String, Any?>) -> Unit)? = null
 ) {
     private val flushMutex = Mutex()
     private val retryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -67,7 +70,9 @@ class AlertDeliveryCoordinator(
         dedupKey: String,
         title: String,
         detail: String,
-        bypassCooldown: Boolean = false
+        bypassCooldown: Boolean = false,
+        alertId: String = UUID.randomUUID().toString(),
+        traceId: String = ""
     ): Boolean = withContext(Dispatchers.IO) {
         val settings = settingsProvider()
         if (!settings.whatsappAlertEnabled || !settings.isTwilioConfigured) {
@@ -84,7 +89,13 @@ class AlertDeliveryCoordinator(
 
         val formattedTime = formatTimestamp(now)
         val formattedTitle = "[SMART CAR ERROR] $title"
-        val formattedBody = "Waktu: $formattedTime\nDetail: $detail"
+        val formattedBody = buildAlertBody(
+            alertId = alertId,
+            traceId = traceId,
+            formattedTime = formattedTime,
+            detailLabel = "Detail",
+            detailText = detail
+        )
 
         outboxStore.enqueue(
             AlertOutboxRecord(
@@ -95,7 +106,9 @@ class AlertDeliveryCoordinator(
                 body = formattedBody,
                 status = AlertDeliveryStatus.PENDING,
                 createdAtMs = now,
-                updatedAtMs = now
+                updatedAtMs = now,
+                alertId = alertId,
+                traceId = traceId
             )
         )
 
@@ -113,16 +126,26 @@ class AlertDeliveryCoordinator(
 
         val now = timeProvider()
         val formattedTime = formatTimestamp(now)
+        val alertId = UUID.randomUUID().toString()
+        val traceId = UUID.randomUUID().toString()
         val rowId = outboxStore.enqueue(
             AlertOutboxRecord(
                 dedupKey = "manual_test",
                 channel = AlertChannel.WHATSAPP_TWILIO,
                 severity = AlertSeverity.ERROR,
                 title = "[SMART CAR TEST] Alert Error WhatsApp",
-                body = "Waktu: $formattedTime\nStatus: Tes pengiriman alert WhatsApp melalui antrean Outbox Smart Car.",
+                body = buildAlertBody(
+                    alertId = alertId,
+                    traceId = traceId,
+                    formattedTime = formattedTime,
+                    detailLabel = "Status",
+                    detailText = "Tes pengiriman alert WhatsApp melalui antrean Outbox Smart Car."
+                ),
                 status = AlertDeliveryStatus.PENDING,
                 createdAtMs = now,
-                updatedAtMs = now
+                updatedAtMs = now,
+                alertId = alertId,
+                traceId = traceId
             )
         )
 
@@ -266,11 +289,23 @@ class AlertDeliveryCoordinator(
         val postResult = sendResult.getOrThrow()
         if (postResult.isConfirmedDelivered) {
             outboxStore.markSent(record.id, postNow)
+            logOutboxEvent(
+                level = LogLevel.INFO,
+                record = record,
+                message = "Alert WhatsApp terkirim langsung",
+                extra = mapOf("sid" to postResult.sid, "attempt" to (record.attemptCount + 1))
+            )
             return
         }
 
         if (postResult.sid.isBlank()) {
             outboxStore.markSent(record.id, postNow)
+            logOutboxEvent(
+                level = LogLevel.INFO,
+                record = record,
+                message = "Alert WhatsApp diterima Twilio",
+                extra = mapOf("attempt" to (record.attemptCount + 1))
+            )
             return
         }
 
@@ -289,6 +324,16 @@ class AlertDeliveryCoordinator(
                 latestStatus = fetchResult.getOrThrow()
                 if (latestStatus.isConfirmedDelivered) {
                     outboxStore.markSent(record.id, checkNow)
+                    logOutboxEvent(
+                        level = LogLevel.INFO,
+                        record = record,
+                        message = "Alert WhatsApp terkonfirmasi terkirim",
+                        extra = mapOf(
+                            "sid" to postResult.sid,
+                            "twilio_status" to latestStatus.status,
+                            "attempt" to (record.attemptCount + 1)
+                        )
+                    )
                     return
                 }
                 if (latestStatus.isTerminalFailure) {
@@ -322,6 +367,12 @@ class AlertDeliveryCoordinator(
             note = formatAwaitingNote(latestStatus),
             nowMs = checkNow
         )
+        logOutboxEvent(
+            level = LogLevel.DEBUG,
+            record = record,
+            message = "Menunggu konfirmasi delivery Twilio (sid=${postResult.sid})",
+            extra = mapOf("sid" to postResult.sid, "twilio_status" to latestStatus.status)
+        )
     }
 
     private suspend fun verifyExistingMessage(
@@ -342,6 +393,12 @@ class AlertDeliveryCoordinator(
             when {
                 statusRes.isConfirmedDelivered -> {
                     outboxStore.markSent(record.id, checkNow)
+                    logOutboxEvent(
+                        level = LogLevel.INFO,
+                        record = record,
+                        message = "Verifikasi Twilio sukses terkirim (sid=$sid)",
+                        extra = mapOf("sid" to sid, "twilio_status" to statusRes.status)
+                    )
                 }
                 statusRes.isTerminalFailure -> {
                     markFailedWithBackoff(
@@ -353,6 +410,12 @@ class AlertDeliveryCoordinator(
                 statusRes.isSentToChannel && sidAgeMs >= SENT_HANDOFF_GRACE_MS -> {
                     // Sudah diteruskan ke server Meta WhatsApp tanpa ditolak (>25 dtk) -> tandai terkirim
                     outboxStore.markSent(record.id, checkNow)
+                    logOutboxEvent(
+                        level = LogLevel.INFO,
+                        record = record,
+                        message = "Alert diterima WhatsApp Meta tanpa penolakan (sid=$sid)",
+                        extra = mapOf("sid" to sid, "twilio_status" to statusRes.status)
+                    )
                 }
                 sidAgeMs >= QUEUED_STUCK_TIMEOUT_MS -> {
                     markFailedWithBackoff(
@@ -409,6 +472,49 @@ class AlertDeliveryCoordinator(
             deadLetter = false,
             nowMs = nowMs
         )
+        logOutboxEvent(
+            level = LogLevel.WARN,
+            record = record,
+            message = "Kirim alert WA gagal (attempt=$nextAttempt), retry 30 detik: $errorMsg",
+            extra = mapOf(
+                "attempt" to nextAttempt,
+                "retry_in_ms" to backoffMs,
+                "reason" to errorMsg
+            )
+        )
+    }
+
+    private fun logOutboxEvent(
+        level: LogLevel,
+        record: AlertOutboxRecord,
+        message: String,
+        extra: Map<String, Any?> = emptyMap()
+    ) {
+        val attrs = buildMap<String, Any?> {
+            put("dedup_key", record.dedupKey)
+            put("outbox_row_id", record.id)
+            if (record.alertId.isNotBlank()) put("alert_id", record.alertId)
+            if (record.traceId.isNotBlank()) put("trace_id", record.traceId)
+            putAll(extra)
+        }
+        onEventLog?.invoke(level, "TWILIO_OUTBOX", message, attrs)
+    }
+
+    private fun buildAlertBody(
+        alertId: String,
+        traceId: String,
+        formattedTime: String,
+        detailLabel: String,
+        detailText: String
+    ): String = buildString {
+        if (alertId.isNotBlank()) {
+            appendLine("ID: $alertId")
+        }
+        if (traceId.isNotBlank()) {
+            appendLine("Trace: $traceId")
+        }
+        appendLine("Waktu: $formattedTime")
+        append("$detailLabel: $detailText")
     }
 
     private fun formatAwaitingNote(result: TwilioSendResult): String {

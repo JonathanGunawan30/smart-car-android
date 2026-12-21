@@ -77,18 +77,26 @@ class SqliteAlertOutboxStore(context: Context) :
                 $COL_TWILIO_SID TEXT,
                 $COL_SID_CREATED_AT INTEGER NOT NULL DEFAULT 0,
                 $COL_CREATED_AT INTEGER NOT NULL,
-                $COL_UPDATED_AT INTEGER NOT NULL
+                $COL_UPDATED_AT INTEGER NOT NULL,
+                $COL_ALERT_ID TEXT NOT NULL DEFAULT '',
+                $COL_TRACE_ID TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent()
         )
         db.execSQL("CREATE INDEX idx_outbox_due ON $TABLE_OUTBOX($COL_STATUS, $COL_NEXT_RETRY)")
         db.execSQL("CREATE INDEX idx_outbox_dedup ON $TABLE_OUTBOX($COL_DEDUP_KEY, $COL_CHANNEL, $COL_CREATED_AT)")
+        db.execSQL("CREATE INDEX idx_outbox_alert_id ON $TABLE_OUTBOX($COL_ALERT_ID)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
             db.execSQL("ALTER TABLE $TABLE_OUTBOX ADD COLUMN $COL_TWILIO_SID TEXT")
             db.execSQL("ALTER TABLE $TABLE_OUTBOX ADD COLUMN $COL_SID_CREATED_AT INTEGER NOT NULL DEFAULT 0")
+        }
+        if (oldVersion < 3) {
+            db.execSQL("ALTER TABLE $TABLE_OUTBOX ADD COLUMN $COL_ALERT_ID TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE $TABLE_OUTBOX ADD COLUMN $COL_TRACE_ID TEXT NOT NULL DEFAULT ''")
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_outbox_alert_id ON $TABLE_OUTBOX($COL_ALERT_ID)")
         }
     }
 
@@ -108,6 +116,8 @@ class SqliteAlertOutboxStore(context: Context) :
             put(COL_SID_CREATED_AT, record.twilioSidCreatedAtMs)
             put(COL_CREATED_AT, record.createdAtMs)
             put(COL_UPDATED_AT, record.updatedAtMs)
+            put(COL_ALERT_ID, record.alertId)
+            put(COL_TRACE_ID, record.traceId)
         }
         val rowId = db.insert(TABLE_OUTBOX, null, values)
         pruneSentHistoryLocked(db)
@@ -130,9 +140,7 @@ class SqliteAlertOutboxStore(context: Context) :
         val result = mutableListOf<AlertOutboxRecord>()
         db.rawQuery(
             """
-            SELECT $COL_ID, $COL_DEDUP_KEY, $COL_CHANNEL, $COL_SEVERITY, $COL_TITLE, $COL_BODY,
-                   $COL_STATUS, $COL_ATTEMPTS, $COL_NEXT_RETRY, $COL_LAST_ERROR, $COL_TWILIO_SID,
-                   $COL_SID_CREATED_AT, $COL_CREATED_AT, $COL_UPDATED_AT
+            SELECT $SELECT_COLUMNS
             FROM $TABLE_OUTBOX
             WHERE $COL_STATUS != ? AND $COL_NEXT_RETRY <= ?
             ORDER BY $COL_CREATED_AT ASC
@@ -279,9 +287,7 @@ class SqliteAlertOutboxStore(context: Context) :
         val list = mutableListOf<AlertOutboxRecord>()
         db.rawQuery(
             """
-            SELECT $COL_ID, $COL_DEDUP_KEY, $COL_CHANNEL, $COL_SEVERITY, $COL_TITLE, $COL_BODY,
-                   $COL_STATUS, $COL_ATTEMPTS, $COL_NEXT_RETRY, $COL_LAST_ERROR, $COL_TWILIO_SID,
-                   $COL_SID_CREATED_AT, $COL_CREATED_AT, $COL_UPDATED_AT
+            SELECT $SELECT_COLUMNS
             FROM $TABLE_OUTBOX
             ORDER BY CASE WHEN $COL_STATUS != '${AlertDeliveryStatus.SENT.id}' THEN 0 ELSE 1 END ASC,
                      $COL_UPDATED_AT DESC
@@ -311,7 +317,9 @@ class SqliteAlertOutboxStore(context: Context) :
             twilioSid = if (cursor.isNull(10)) null else cursor.getString(10),
             twilioSidCreatedAtMs = cursor.getLong(11),
             createdAtMs = cursor.getLong(12),
-            updatedAtMs = cursor.getLong(13)
+            updatedAtMs = cursor.getLong(13),
+            alertId = if (cursor.isNull(14)) "" else cursor.getString(14),
+            traceId = if (cursor.isNull(15)) "" else cursor.getString(15)
         )
     }
 
@@ -387,7 +395,7 @@ class SqliteAlertOutboxStore(context: Context) :
 
     companion object {
         private const val DB_NAME = "smart_car_alerts.db"
-        private const val DB_VERSION = 2
+        private const val DB_VERSION = 3
         private const val MAX_SENT_HISTORY = 40
         private const val MAX_VISIBLE_RECORDS = 80
 
@@ -406,5 +414,13 @@ class SqliteAlertOutboxStore(context: Context) :
         private const val COL_SID_CREATED_AT = "twilio_sid_created_at_ms"
         private const val COL_CREATED_AT = "created_at_ms"
         private const val COL_UPDATED_AT = "updated_at_ms"
+        private const val COL_ALERT_ID = "alert_id"
+        private const val COL_TRACE_ID = "trace_id"
+
+        private val SELECT_COLUMNS = """
+            $COL_ID, $COL_DEDUP_KEY, $COL_CHANNEL, $COL_SEVERITY, $COL_TITLE, $COL_BODY,
+            $COL_STATUS, $COL_ATTEMPTS, $COL_NEXT_RETRY, $COL_LAST_ERROR, $COL_TWILIO_SID,
+            $COL_SID_CREATED_AT, $COL_CREATED_AT, $COL_UPDATED_AT, $COL_ALERT_ID, $COL_TRACE_ID
+        """.trimIndent()
     }
 }
