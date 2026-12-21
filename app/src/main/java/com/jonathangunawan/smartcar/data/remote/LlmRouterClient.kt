@@ -55,6 +55,7 @@ class LlmRouterClient(
             val payload = JSONObject().apply {
                 put("model", modelName)
                 put("temperature", 0.2)
+                put("max_tokens", DEFAULT_MAX_TOKENS)
                 put("stream", false)
                 put(
                     "messages",
@@ -88,6 +89,13 @@ class LlmRouterClient(
                     )
                 }
 
+                val finishReason = extractFinishReason(rawBody)
+                if (finishReason.equals("length", ignoreCase = true)) {
+                    return@withContext Result.failure(
+                        IllegalStateException("Output LLM terpotong batas token (finish_reason=length)")
+                    )
+                }
+
                 val content = extractAssistantContent(rawBody)
                 if (content.isBlank()) {
                     return@withContext Result.failure(IllegalStateException("Respon AI kosong"))
@@ -102,6 +110,7 @@ class LlmRouterClient(
     }
 
     companion object {
+        const val DEFAULT_MAX_TOKENS = 1024
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val JSON_BLOCK_REGEX = Regex("""\{[\s\S]*\}""")
 
@@ -118,6 +127,35 @@ class LlmRouterClient(
                 else -> "$url/v1/chat/completions"
             }
             return url.replace("/v1/v1", "/v1")
+        }
+
+        fun extractFinishReason(rawText: String): String? {
+            val trimmed = rawText.trim()
+            if (trimmed.isEmpty()) return null
+            return try {
+                val first = JSONObject(trimmed).optJSONArray("choices")?.optJSONObject(0)
+                first?.optString("finish_reason", "")?.takeIf { it.isNotBlank() && it != "null" }
+            } catch (_: Exception) {
+                if (trimmed.contains("data:")) {
+                    var lastReason: String? = null
+                    trimmed.lineSequence().forEach { line ->
+                        val clean = line.trim()
+                        if (clean.startsWith("data:") && !clean.contains("[DONE]")) {
+                            runCatching {
+                                val chunk = JSONObject(clean.removePrefix("data:").trim())
+                                val choice = chunk.optJSONArray("choices")?.optJSONObject(0)
+                                val reason = choice?.optString("finish_reason", "")
+                                if (!reason.isNullOrBlank() && reason != "null") {
+                                    lastReason = reason
+                                }
+                            }
+                        }
+                    }
+                    lastReason
+                } else {
+                    null
+                }
+            }
         }
 
         fun extractAssistantContent(rawText: String): String {
@@ -249,13 +287,9 @@ class LlmRouterClient(
                 - {"cmd": "light", "state": 1, "say": "Nyalakan lampu"} -> 1 nyala, 0 mati
                 - {"cmd": "mode", "val": 0|1|2, "say": "Aktifkan mode ..."} -> 0: Manual, 1: Hindari Tabrakan, 2: Ikuti Objek
 
-                Format WAJIB HANYA JSON tanpa markdown:
-                {
-                  "voice_reply": "Ringkasan singkat bahasa Indonesia",
-                  "actions": [
-                    {"cmd": "forward", "dur": ${cal.msPerMeter}, "say": "Maju satu meter"}
-                  ]
-                }
+                Format WAJIB HANYA 1 baris JSON ringkas (minified, tanpa indentasi/spasi berlebih/newline/markdown).
+                Buat "voice_reply" singkat (maksimal 1 kalimat pendek, jangan ulangi semua langkah karena tiap aksi sudah punya "say").
+                Contoh: {"voice_reply":"Siap menjalankan perintah.","actions":[{"cmd":"forward","dur":${cal.msPerMeter},"say":"Maju satu meter"}]}
             """.trimIndent()
         }
     }
