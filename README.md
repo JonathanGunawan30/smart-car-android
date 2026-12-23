@@ -1,11 +1,12 @@
 # Smart Car Android
 
-Kotlin and Jetpack Compose controller application for the ESP8266 (Wemos D1 Mini) smart car. It combines hybrid voice and text command processing (online OpenAI-compatible LLM routing with an offline TensorFlow Lite v2.2 BIO sequence tagger), real-time WebSocket and HTTP fallback control, persistent Twilio WhatsApp error alerting, and isolated Datadog Logs HTTP Intake v2 telemetry.
+Kotlin and Jetpack Compose controller application for the ESP8266 (Wemos D1 Mini) smart car. It combines hybrid voice and text command processing (online OpenAI-compatible LLM routing with an offline TensorFlow Lite v2.5 BIO sequence tagger), real-time WebSocket and HTTP fallback control, persistent Twilio WhatsApp error alerting, and isolated Datadog Logs HTTP Intake v2 telemetry.
 
 ## Features
 
 - **Hybrid AI Engine**: Supports three runtime modes (`Auto`, `LLM`, and `ML`) with optional wake-word gating. `Auto` prioritizes the configured OpenAI-compatible LLM router (for example, 9router) and falls back automatically to the on-device ML model when offline or when the router request fails.
-- **Offline NLP v2.2 (TFLite)**: Runs a pure FP32 dual-input Subword-Aware Additive-Mask Transformer-CNN BIO Sequence Tagger via TensorFlow Lite `2.17.0` using pre-allocated direct `ByteBuffer` inputs. Supports Indonesian, English, slang, code-switching, and zero-conjunction multi-step chains up to 10 actions, with decoder guardrails that block parameter-only ghost spans and negation-guarded STT orphan pause recovery.
+- **Offline NLP v2.5 (TFLite)**: Runs a pure FP32 dual-input Subword-Aware Additive-Mask Transformer-CNN BIO Sequence Tagger (15 intents, 31 BIO tags) via TensorFlow Lite `2.17.0` using pre-allocated direct `ByteBuffer` inputs and overlapping sliding-window stitching (`max_seq_len=48, overlap=24`) for long commands. Supports Indonesian, English, slang, code-switching, zero-conjunction multi-step chains, all five robot modes (`Manual`, `Avoid`, `Follow`, `Spin`, `Patrol`), and voice Auto Dim commands, with anti-hallucination and parameter-only decoder guardrails alongside negation-guarded STT orphan pause recovery.
+- **Hardware Controls and Auto Dim**: Provides mutually exclusive `Lampu` and `Auto Dim` proximity-blinking toggles (blinks when distance <= 35 cm, resets >= 42 cm), both controllable via UI taps as well as distinct voice commands (`LIGHT_ON`/`LIGHT_OFF` vs `AUTODIM_ON`/`AUTODIM_OFF`). Enabling `Lampu` automatically disables `Auto Dim`, and enabling `Auto Dim` automatically turns `Lampu` off across both firmware and UI state.
 - **Synchronized Narration and Physical Calibration**: Speaks per-step execution cues via Android TTS and applies user-configurable calibration (`msPerMeter`, `msPerCm`, `turn90DegMs`, PWM speed presets, maximum action duration, and steering inversion).
 - **Hybrid Wemos Transport**: Connects primarily over RFC 6455 WebSocket (`ws://<host>:81/`) with automatic HTTP REST fallback (`http://<host>:80/api/*`). Includes dual-end Wi-Fi RSSI and latency quality monitoring, out-of-range warnings, and hold-to-drive watchdog failsafes.
 - **Persistent Operational Alerts**: Stores operational error alerts in a local SQLite outbox with WorkManager 30-second retry scheduling, Twilio WhatsApp delivery verification, and an in-app Outbox inspector.
@@ -57,7 +58,7 @@ Declared in `app/src/main/AndroidManifest.xml`:
 No credentials or endpoints are hardcoded in the repository. Build and install the app, then open **Settings** in the UI to configure:
 
 1. **Wemos Connection**: Target URL (default `http://smartcar.local` for STA/mDNS mode, or `http://192.168.4.1` for AP mode).
-2. **LLM Router**: OpenAI-compatible base URL (for example, your 9router endpoint), API key, model name, and wake-word options.
+2. **LLM Router**: OpenAI-compatible base URL (for example, your 9router endpoint), API key, model name, wake-word options, and speech recognition language (`id-ID` or `en-US`).
 3. **Physical Calibration**: Duration per meter/cm, 90-degree turn duration, PWM speed presets, max action duration, and steering inversion.
 4. **Twilio WhatsApp Alerts**: Account SID, Auth Token, Sandbox sender, and recipient number.
 5. **Datadog Logs**: Client/API key, intake site, service name, and environment tag.
@@ -94,4 +95,4 @@ The debug APK is generated at `app/build/outputs/apk/debug/app-debug.apk`.
 ## Related Repositories
 
 - `smart-car` — Wemos D1 Mini (ESP8266) firmware providing the WebSocket server (port 81) and HTTP REST fallback API (port 80).
-- `smart-car-model` — Python and TensorFlow pipeline for generating the bilingual BIO dataset, training the v2.2 model, running stress tests, and exporting TFLite artifacts.
+- `smart-car-model` — Python and TensorFlow pipeline for generating the bilingual BIO dataset, training the v2.5 model, running stress tests, and exporting TFLite artifacts.
