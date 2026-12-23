@@ -88,26 +88,20 @@ class TfliteIntentClassifier(
 
         val cfg = config
         val maxLen = cfg.maxSeqLen
-        val allSpans = mutableListOf<ActionSpanPrediction>()
-
-        var offset = 0
-        while (offset < tokens.size) {
-            val end = minOf(offset + maxLen, tokens.size)
-            val chunk = tokens.subList(offset, end)
-            val probs = runWindow(chunk, cfg)
-            val rawChunk = chunk.map { it.raw }
-            allSpans.addAll(
-                BioSpanDecoder.decode(
-                    rawTokens = rawChunk,
-                    probs = probs,
-                    bioLabels = bioLabels,
-                    tokenThreshold = cfg.tokenThreshold,
-                    spanThreshold = cfg.spanThreshold
-                )
-            )
-            offset = end
+        val stitchedProbs = BioSpanDecoder.stitchWindowedProbs(
+            totalTokens = tokens.size,
+            maxLen = maxLen,
+            overlap = BioSpanDecoder.DEFAULT_WINDOW_OVERLAP
+        ) { start, end ->
+            runWindow(tokens.subList(start, end), cfg)
         }
-        return allSpans
+        return BioSpanDecoder.decode(
+            rawTokens = tokens.map { it.raw },
+            probs = stitchedProbs,
+            bioLabels = bioLabels,
+            tokenThreshold = cfg.tokenThreshold,
+            spanThreshold = cfg.spanThreshold
+        )
     }
 
     private fun runWindow(

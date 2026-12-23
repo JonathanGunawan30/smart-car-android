@@ -16,6 +16,7 @@ object BioSpanDecoder {
     const val DEFAULT_TOKEN_THRESHOLD = 0.50f
     const val DEFAULT_SPAN_THRESHOLD = 0.60f
     const val DEFAULT_ORPHAN_PAUSE_CONFIDENCE = 0.75f
+    const val DEFAULT_WINDOW_OVERLAP = 24
 
     private data class IndexedSpan(
         val start: Int,
@@ -83,7 +84,10 @@ object BioSpanDecoder {
             val start = currentStart
             if (intent != null && start != null && currentTokens.isNotEmpty()) {
                 val meanConf = currentProbs.sum() / currentProbs.size
-                if (meanConf >= spanThreshold && currentTokens.any { !isParameterOnlyToken(it) }) {
+                if (meanConf >= spanThreshold && currentTokens.any {
+                        !isParameterOnlyToken(it) && it !in negationGuardTokens
+                    }
+                ) {
                     emitted.add(
                         IndexedSpan(
                             start = start,
@@ -250,5 +254,44 @@ object BioSpanDecoder {
         }
 
         return emitted.map { it.prediction }
+    }
+
+    /**
+     * Stitches overlapping sliding-window probability matrices into a single full-length sequence
+     * so commands exceeding [maxLen] tokens do not lose span context at chunk boundaries.
+     */
+    fun stitchWindowedProbs(
+        totalTokens: Int,
+        maxLen: Int,
+        overlap: Int = DEFAULT_WINDOW_OVERLAP,
+        runWindow: (start: Int, end: Int) -> Array<FloatArray>
+    ): Array<FloatArray> {
+        if (totalTokens <= 0) return emptyArray()
+        if (totalTokens <= maxLen) {
+            val single = runWindow(0, totalTokens)
+            return Array(totalTokens) { idx -> single[idx] }
+        }
+
+        val effOverlap = (minOf(overlap, maxLen / 2) / 2) * 2
+        val half = effOverlap / 2
+        val stride = maxOf(1, maxLen - effOverlap)
+
+        val stitched = arrayOfNulls<FloatArray>(totalTokens)
+        var winStart = 0
+        while (winStart < totalTokens) {
+            val winEnd = minOf(winStart + maxLen, totalTokens)
+            val winProbs = runWindow(winStart, winEnd)
+            val keepStart = if (winStart == 0) 0 else winStart + half
+            val keepEnd = if (winEnd == totalTokens) totalTokens else winEnd - half
+            for (g in keepStart until keepEnd) {
+                stitched[g] = winProbs[g - winStart]
+            }
+            if (winEnd == totalTokens) break
+            winStart += stride
+        }
+
+        return Array(totalTokens) { idx ->
+            stitched[idx] ?: error("Missing stitched probability row at index $idx")
+        }
     }
 }
