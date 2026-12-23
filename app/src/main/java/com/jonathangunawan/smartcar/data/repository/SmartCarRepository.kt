@@ -190,6 +190,26 @@ class SmartCarRepository(
         outcome.result
     }
 
+    suspend fun setAutoDim(wemosUrl: String, on: Boolean, traceId: String? = null): Result<Boolean> = controlMutex.withLock {
+        val stateVal = if (on) "1" else "0"
+        val endpoint = "/api/autodim?state=$stateVal"
+        val outcome = runTrackedTransport(
+            wsCall = { if (wemosWs?.setAutoDim(on) == true) on else null },
+            httpCall = { wemosApi.setAutoDim(wemosUrl, on) }
+        )
+        logWemosCall(
+            transport = outcome.transport,
+            action = "autodim",
+            endpoint = endpoint,
+            success = outcome.result.isSuccess,
+            latencyMs = outcome.latencyMs,
+            traceId = traceId,
+            extra = mapOf("on" to on),
+            error = outcome.result.exceptionOrNull()
+        )
+        outcome.result
+    }
+
     private fun logWemosCall(
         transport: String,
         action: String,
@@ -257,6 +277,11 @@ class SmartCarRepository(
                 is RobotAction.SetLight -> {
                     val startNs = System.nanoTime()
                     val r = setLight(wemosUrl, action.on, traceId).map { }
+                    TransportOutcome("MIXED", ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L), r)
+                }
+                is RobotAction.SetAutoDim -> {
+                    val startNs = System.nanoTime()
+                    val r = setAutoDim(wemosUrl, action.on, traceId).map { }
                     TransportOutcome("MIXED", ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L), r)
                 }
                 is RobotAction.SetMode -> {

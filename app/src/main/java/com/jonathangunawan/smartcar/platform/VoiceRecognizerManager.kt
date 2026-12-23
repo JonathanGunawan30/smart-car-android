@@ -42,7 +42,8 @@ class VoiceRecognizerManager(
 
     fun isAvailable(): Boolean = SpeechRecognizer.isRecognitionAvailable(appContext)
 
-    fun startListening() {
+    fun startListening(languageTag: String = "id-ID") {
+        val resolvedLang = languageTag.ifBlank { "id-ID" }
         mainHandler.post {
             if (!hasRecordAudioPermission()) {
                 _state.value = VoiceInputState(
@@ -62,8 +63,8 @@ class VoiceRecognizerManager(
             ensureRecognizer()
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "id-ID")
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "id-ID")
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, resolvedLang)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, resolvedLang)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             }

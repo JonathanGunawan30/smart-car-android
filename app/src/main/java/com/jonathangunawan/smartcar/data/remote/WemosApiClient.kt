@@ -21,7 +21,8 @@ data class WemosTelemetryDto(
     val ip: String,
     val uptimeMs: Long,
     val latencyMs: Long,
-    val freeHeapBytes: Long? = null
+    val freeHeapBytes: Long? = null,
+    val autoDimOn: Boolean = false
 )
 
 class WemosApiClient(
@@ -57,7 +58,8 @@ class WemosApiClient(
                 ip = json.optString("ip", ""),
                 uptimeMs = json.optLong("uptimeMs", 0L),
                 latencyMs = latencyMs,
-                freeHeapBytes = heap
+                freeHeapBytes = heap,
+                autoDimOn = json.optBoolean("autoDim", false)
             )
         }
     }
@@ -116,6 +118,16 @@ class WemosApiClient(
 
         executeGet(url).mapCatching { body ->
             JSONObject(body).optBoolean("lamp", on)
+        }
+    }
+
+    suspend fun setAutoDim(baseUrl: String, on: Boolean): Result<Boolean> = withContext(Dispatchers.IO) {
+        val url = buildUrl(baseUrl, "/api/autodim") { builder ->
+            builder.addQueryParameter("state", if (on) "1" else "0")
+        } ?: return@withContext Result.failure(IllegalArgumentException("Alamat Wemos tidak valid"))
+
+        executeGet(url).mapCatching { body ->
+            JSONObject(body).optBoolean("autoDim", on)
         }
     }
 

@@ -243,6 +243,22 @@ class LlmRouterClient(
                     }
                     RobotAction.SetLight(on)
                 }
+                "autodim" -> {
+                    val rawState = when {
+                        obj.has("state") && !obj.isNull("state") -> obj.opt("state")
+                        obj.has("val") && !obj.isNull("val") -> obj.opt("val")
+                        else -> null
+                    }
+                    val on = when (rawState) {
+                        is Boolean -> rawState
+                        is Number -> rawState.toInt() != 0
+                        is String -> rawState.equals("1", true) ||
+                            rawState.equals("true", true) ||
+                            rawState.equals("on", true)
+                        else -> true
+                    }
+                    RobotAction.SetAutoDim(on)
+                }
                 "mode" -> RobotAction.SetMode(RobotMode.fromId(obj.optInt("val", 0)))
                 else -> null
             } ?: return null
@@ -285,7 +301,9 @@ class LlmRouterClient(
                 - {"cmd": "stop", "dur": ms, "say": "Diam sebentar"} -> dur opsional
                 - {"cmd": "speed", "val": 100-255, "say": "Atur kecepatan"}
                 - {"cmd": "light", "state": 1, "say": "Nyalakan lampu"} -> 1 nyala, 0 mati
-                - {"cmd": "mode", "val": 0|1|2, "say": "Aktifkan mode ..."} -> 0: Manual, 1: Hindari Tabrakan, 2: Ikuti Objek
+                - {"cmd": "autodim", "state": 1, "say": "Aktifkan auto dim"} -> 1 aktifkan auto dim (lampu kedip otomatis saat dekat halangan), 0 matikan auto dim (bedakan dari "light" untuk lampu biasa)
+                - {"cmd": "mode", "val": 0|1|2|3|4, "say": "Aktifkan mode ..."} -> 0: Manual, 1: Hindari Tabrakan, 2: Ikuti Objek, 3: Spinning (Berputar), 4: Patroli
+                Jika perintah bukan fitur mobil (misal kayang, salto, terbang, klakson, musik), kembalikan "actions":[] dan jelaskan singkat di "voice_reply".
 
                 Format WAJIB HANYA 1 baris JSON ringkas (minified, tanpa indentasi/spasi berlebih/newline/markdown).
                 Buat "voice_reply" singkat (maksimal 1 kalimat pendek, jangan ulangi semua langkah karena tiap aksi sudah punya "say").

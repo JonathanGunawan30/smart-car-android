@@ -161,6 +161,14 @@ class WemosWebSocketClient(
         return sendJson(json.toString())
     }
 
+    fun setAutoDim(on: Boolean): Boolean {
+        val json = JSONObject().apply {
+            put("cmd", "autodim")
+            put("state", if (on) 1 else 0)
+        }
+        return sendJson(json.toString())
+    }
+
     private fun sendJson(payload: String): Boolean {
         val socket = synchronized(lock) {
             if (_isConnected.value) activeSocket else null
@@ -205,7 +213,8 @@ class WemosWebSocketClient(
                         ip = json.optString("ip", ""),
                         uptimeMs = json.optLong("uptimeMs", 0L),
                         latencyMs = latestRttMs,
-                        freeHeapBytes = heap
+                        freeHeapBytes = heap,
+                        autoDimOn = json.optBoolean("autoDim", false)
                     )
                     _telemetry.tryEmit(dto)
                 }

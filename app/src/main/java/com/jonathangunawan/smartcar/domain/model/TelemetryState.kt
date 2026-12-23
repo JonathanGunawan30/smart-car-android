@@ -101,6 +101,7 @@ data class TelemetryState(
     val distanceCm: Int = 0,
     val robotMode: RobotMode = RobotMode.MANUAL,
     val lampOn: Boolean = false,
+    val autoDimOn: Boolean = false,
     val speed: Int = 220,
     val wemosIp: String = "",
     val wifiMode: String = "--",

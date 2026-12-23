@@ -12,6 +12,7 @@ import com.jonathangunawan.smartcar.domain.model.AppSettings
 import com.jonathangunawan.smartcar.domain.model.DatadogSite
 import com.jonathangunawan.smartcar.domain.model.LlmProviderPreset
 import com.jonathangunawan.smartcar.domain.model.LogLevel
+import com.jonathangunawan.smartcar.domain.model.SpeechLanguage
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -29,6 +30,7 @@ class DataStoreSettingsRepository(
     private object Keys {
         val WEMOS_URL = stringPreferencesKey("wemos_url")
         val BOT_NAME = stringPreferencesKey("bot_name")
+        val SPEECH_LANGUAGE = stringPreferencesKey("speech_language")
         val REQUIRE_WAKE_WORD = booleanPreferencesKey("require_wake_word")
         val TTS_ENABLED = booleanPreferencesKey("tts_enabled")
         val PROVIDER_PRESET = stringPreferencesKey("provider_preset")
@@ -64,6 +66,7 @@ class DataStoreSettingsRepository(
         AppSettings(
             wemosUrl = prefs[Keys.WEMOS_URL] ?: defaultSettings.wemosUrl,
             botName = prefs[Keys.BOT_NAME] ?: defaultSettings.botName,
+            speechLanguage = SpeechLanguage.fromTag(prefs[Keys.SPEECH_LANGUAGE]),
             requireWakeWord = prefs[Keys.REQUIRE_WAKE_WORD] ?: defaultSettings.requireWakeWord,
             ttsEnabled = prefs[Keys.TTS_ENABLED] ?: defaultSettings.ttsEnabled,
             providerPreset = LlmProviderPreset.fromId(prefs[Keys.PROVIDER_PRESET]),
@@ -102,6 +105,7 @@ class DataStoreSettingsRepository(
         context.settingsDataStore.edit { prefs ->
             prefs[Keys.WEMOS_URL] = clean.wemosUrl
             prefs[Keys.BOT_NAME] = clean.botName
+            prefs[Keys.SPEECH_LANGUAGE] = clean.speechLanguage.localeTag
             prefs[Keys.REQUIRE_WAKE_WORD] = clean.requireWakeWord
             prefs[Keys.TTS_ENABLED] = clean.ttsEnabled
             prefs[Keys.PROVIDER_PRESET] = clean.providerPreset.id

@@ -116,9 +116,13 @@ object ActionParameterExtractor {
 
             IntentLabel.LIGHT_ON -> RobotAction.SetLight(on = true)
             IntentLabel.LIGHT_OFF -> RobotAction.SetLight(on = false)
+            IntentLabel.AUTODIM_ON -> RobotAction.SetAutoDim(on = true)
+            IntentLabel.AUTODIM_OFF -> RobotAction.SetAutoDim(on = false)
             IntentLabel.MODE_MANUAL -> RobotAction.SetMode(RobotMode.MANUAL)
             IntentLabel.MODE_AVOID -> RobotAction.SetMode(RobotMode.AVOID)
             IntentLabel.MODE_FOLLOW -> RobotAction.SetMode(RobotMode.FOLLOW)
+            IntentLabel.MODE_SPIN -> RobotAction.SetMode(RobotMode.SPIN)
+            IntentLabel.MODE_PATROL -> RobotAction.SetMode(RobotMode.PATROL)
 
             IntentLabel.SPEED_SET -> {
                 val pwm = when {
@@ -168,10 +172,13 @@ object ActionParameterExtractor {
             }
             is RobotAction.SetSpeed -> "Atur kecepatan ${action.pwm}"
             is RobotAction.SetLight -> if (action.on) "Nyalakan lampu" else "Matikan lampu"
+            is RobotAction.SetAutoDim -> if (action.on) "Aktifkan auto dim" else "Matikan auto dim"
             is RobotAction.SetMode -> when (action.mode) {
                 RobotMode.MANUAL -> "Mode manual"
                 RobotMode.AVOID -> "Mode hindari rintangan"
                 RobotMode.FOLLOW -> "Mode ikuti objek"
+                RobotMode.SPIN -> "Mode berputar"
+                RobotMode.PATROL -> "Mode patroli"
             }
         }
         return ActionStep(action = action, spokenCue = cue)

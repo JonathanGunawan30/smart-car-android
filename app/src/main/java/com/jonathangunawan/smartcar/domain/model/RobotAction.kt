@@ -5,7 +5,9 @@ import androidx.compose.runtime.Immutable
 enum class RobotMode(val id: Int, val label: String) {
     MANUAL(0, "Manual"),
     AVOID(1, "Avoid"),
-    FOLLOW(2, "Follow");
+    FOLLOW(2, "Follow"),
+    SPIN(3, "Spin"),
+    PATROL(4, "Patrol");
 
     companion object {
         fun fromId(id: Int): RobotMode = entries.firstOrNull { it.id == id } ?: MANUAL
@@ -35,6 +37,10 @@ sealed interface RobotAction {
     ) : RobotAction
 
     data class SetLight(
+        val on: Boolean
+    ) : RobotAction
+
+    data class SetAutoDim(
         val on: Boolean
     ) : RobotAction
 

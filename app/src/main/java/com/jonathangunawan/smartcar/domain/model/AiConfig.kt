@@ -72,10 +72,25 @@ enum class LlmProviderPreset(
     }
 }
 
+enum class SpeechLanguage(
+    val localeTag: String,
+    val shortLabel: String,
+    val displayLabel: String
+) {
+    INDONESIAN("id-ID", "ID", "Indonesia (id-ID)"),
+    ENGLISH("en-US", "EN", "English (en-US)");
+
+    companion object {
+        fun fromTag(tag: String?): SpeechLanguage =
+            entries.firstOrNull { it.localeTag.equals(tag, ignoreCase = true) } ?: INDONESIAN
+    }
+}
+
 @Immutable
 data class AppSettings(
     val wemosUrl: String = "http://192.168.4.1",
     val botName: String = "smart car",
+    val speechLanguage: SpeechLanguage = SpeechLanguage.INDONESIAN,
     val requireWakeWord: Boolean = false,
     val ttsEnabled: Boolean = true,
     val providerPreset: LlmProviderPreset = LlmProviderPreset.NINE_ROUTER,

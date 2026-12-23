@@ -1,6 +1,8 @@
 package com.jonathangunawan.smartcar.domain.model
 
 enum class IntentLabel {
+    AUTODIM_OFF,
+    AUTODIM_ON,
     BACKWARD,
     FORWARD,
     LEFT,
@@ -9,6 +11,8 @@ enum class IntentLabel {
     MODE_AVOID,
     MODE_FOLLOW,
     MODE_MANUAL,
+    MODE_PATROL,
+    MODE_SPIN,
     RIGHT,
     SPEED_SET,
     STOP,
