@@ -352,4 +352,102 @@ class LlmAndWemosClientTest {
         val errMsg = truncResult.exceptionOrNull()?.message.orEmpty()
         assertTrue(errMsg.contains("finish_reason=length"))
     }
+
+    @Test
+    fun spinPatrolAndAutoDim_parseInLlmHttpWebSocketAndRepository() = runBlocking {
+        // LLM supports mode 3 (Spin), mode 4 (Patrol), autodim, and anti-hallucination guard
+        val prompt = LlmRouterClient.buildSystemPrompt("smart car")
+        assertTrue(prompt.contains("0|1|2|3|4"))
+        assertTrue(prompt.contains("3: Spinning"))
+        assertTrue(prompt.contains("4: Patroli"))
+        assertTrue(prompt.contains(""""cmd": "autodim""""))
+        assertTrue(prompt.contains(""""actions":[]"""))
+
+        val plan = LlmRouterClient.parsePlanJson(
+            """{"voice_reply":"Siap","actions":[{"cmd":"mode","val":3,"say":"Mode berputar"},{"cmd":"mode","val":4,"say":"Mode patroli"},{"cmd":"autodim","state":1,"say":"Aktifkan auto dim"},{"cmd":"autodim","state":0,"say":"Matikan auto dim"}]}"""
+        )
+        assertEquals(
+            listOf(
+                RobotAction.SetMode(RobotMode.SPIN),
+                RobotAction.SetMode(RobotMode.PATROL),
+                RobotAction.SetAutoDim(true),
+                RobotAction.SetAutoDim(false)
+            ),
+            plan.actions
+        )
+
+        // HTTP telemetry autoDim + setAutoDim + executeActionQueue ordering
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"distance":30,"lamp":false,"autoDim":true,"speed":200,"mode":4,"rssi":-58,"wifiMode":"STA","ip":"192.168.0.20","uptimeMs":7000}"""
+            )
+        )
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"status":"ok","lamp":false,"autoDim":true}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"status":"ok","lamp":false,"autoDim":false}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"status":"ok","lamp":false,"autoDim":true}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"status":"ok","lamp":false,"autoDim":false}"""))
+
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val api = WemosApiClient()
+        val dto = api.fetchTelemetry(baseUrl).getOrThrow()
+        assertTrue(dto.autoDimOn)
+        assertEquals(RobotMode.PATROL, dto.mode)
+
+        val repo = SmartCarRepository(api)
+        assertEquals(true, repo.setAutoDim(baseUrl, true).getOrThrow())
+        assertEquals(false, repo.setAutoDim(baseUrl, false).getOrThrow())
+        assertTrue(
+            repo.executeActionQueue(
+                baseUrl,
+                listOf(
+                    ActionStep(RobotAction.SetAutoDim(true), "Aktifkan auto dim"),
+                    ActionStep(RobotAction.SetLight(false), "Matikan lampu")
+                )
+            ).isSuccess
+        )
+
+        server.takeRequest()
+        assertEquals("/api/autodim?state=1", server.takeRequest().path)
+        assertEquals("/api/autodim?state=0", server.takeRequest().path)
+        assertEquals("/api/autodim?state=1", server.takeRequest().path)
+        assertEquals("/api/light?state=0", server.takeRequest().path)
+
+        // WebSocket autoDim telemetry + command
+        val autoDimLatch = CountDownLatch(1)
+        val serverClosedLatch = CountDownLatch(1)
+        val received = mutableListOf<String>()
+        server.enqueue(
+            MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    webSocket.send("""{"type":"telemetry","distance":20,"lamp":true,"autoDim":true,"speed":210,"mode":3,"rssi":-55,"wifiMode":"STA","ip":"192.168.0.20","uptimeMs":8000}""")
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    received.add(text)
+                    if (text.contains(""""cmd":"autodim"""")) {
+                        autoDimLatch.countDown()
+                    }
+                }
+
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    webSocket.close(1000, null)
+                }
+
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    serverClosedLatch.countDown()
+                }
+            })
+        )
+        val wsClient = WemosWebSocketClient(wsPort = server.port)
+        val firstDto = async(start = CoroutineStart.UNDISPATCHED) { wsClient.telemetry.first() }
+        wsClient.connectIfNeeded(server.url("/").toString())
+        val wsDto = withTimeout(3000) { firstDto.await() }
+        assertTrue(wsDto.autoDimOn)
+        assertEquals(RobotMode.SPIN, wsDto.mode)
+        assertTrue(wsClient.setAutoDim(false))
+        assertTrue(autoDimLatch.await(2, TimeUnit.SECONDS))
+        assertTrue(received.any { it.contains(""""cmd":"autodim"""") && it.contains(""""state":0""") })
+        wsClient.disconnect()
+        assertTrue(serverClosedLatch.await(2, TimeUnit.SECONDS))
+    }
 }

@@ -5,6 +5,7 @@ import com.jonathangunawan.smartcar.domain.model.IntentLabel
 import com.jonathangunawan.smartcar.domain.model.MoveDirection
 import com.jonathangunawan.smartcar.domain.model.RobotAction
 import com.jonathangunawan.smartcar.domain.model.RobotMode
+import com.jonathangunawan.smartcar.domain.model.SpeechLanguage
 import com.jonathangunawan.smartcar.domain.parser.ActionParameterExtractor
 import com.jonathangunawan.smartcar.domain.parser.ActionSpanPrediction
 import com.jonathangunawan.smartcar.domain.parser.BioSpanDecoder
@@ -400,6 +401,123 @@ class DomainParsersTest {
                 arrayOf(row(3, 0.95f), row(4, 0.95f)),
                 labels
             ).isEmpty()
+        )
+    }
+
+    @Test
+    fun bioSpanDecoder_rejectsPureNegationDurationSpansButAllowsValidNegatedStopVerbs() {
+        val labels = listOf(
+            "O", "B-FORWARD", "I-FORWARD", "B-BACKWARD", "I-BACKWARD", "B-STOP", "I-STOP"
+        )
+        fun row(idx: Int, prob: Float): FloatArray = FloatArray(labels.size) { if (it == idx) prob else 0.01f }
+
+        // "jangan 1 detik" tagged directly as B-STOP I-STOP I-STOP (0.96) must be blocked
+        val rawNegDur = listOf("maju", "1", "meter", "jangan", "1", "detik", "mundur", "1", "meter")
+        val probsNegDur = arrayOf(
+            row(1, 0.97f), row(2, 0.96f), row(2, 0.96f),
+            row(5, 0.96f), row(6, 0.96f), row(6, 0.97f),
+            row(3, 0.97f), row(4, 0.97f), row(4, 0.96f)
+        )
+        val decodedNegDur = BioSpanDecoder.decode(rawNegDur, probsNegDur, labels)
+        assertEquals(listOf(IntentLabel.FORWARD, IntentLabel.BACKWARD), decodedNegDur.map { it.intent })
+
+        // Legitimate negated stop verb ("jangan gerak") still emits STOP
+        val rawStop = listOf("jangan", "gerak")
+        val probsStop = arrayOf(row(5, 0.96f), row(6, 0.96f))
+        val decodedStop = BioSpanDecoder.decode(rawStop, probsStop, labels)
+        assertEquals(1, decodedStop.size)
+        assertEquals(IntentLabel.STOP, decodedStop[0].intent)
+        assertEquals("jangan gerak", decodedStop[0].spanText)
+    }
+
+    @Test
+    fun bioSpanDecoder_stitchWindowedProbsPreservesSpansAcross48TokenBoundary() {
+        val labels = listOf("O", "B-FORWARD", "I-FORWARD")
+        fun row(idx: Int, prob: Float): FloatArray = FloatArray(labels.size) { if (it == idx) prob else 0.01f }
+
+        val raw = MutableList(60) { "ok" }
+        // Span 1 in overlap interior (41..43)
+        raw[41] = "maju"; raw[42] = "1"; raw[43] = "meter"
+        // Span 2 crossing the 48-token boundary (47..49)
+        raw[47] = "maju"; raw[48] = "1"; raw[49] = "meter"
+
+        val windows = mutableListOf<Pair<Int, Int>>()
+        val stitched = BioSpanDecoder.stitchWindowedProbs(
+            totalTokens = raw.size,
+            maxLen = 48,
+            overlap = 12
+        ) { start, end ->
+            windows.add(start to end)
+            Array(48) { local ->
+                val global = start + local
+                when {
+                    global >= end -> row(0, 0.99f)
+                    // Simulate degraded context at the right edge of window 0 (>= 42)
+                    start == 0 && global >= 42 -> row(0, 0.95f)
+                    global == 41 || global == 47 -> row(1, 0.97f)
+                    global == 42 || global == 43 || global == 48 || global == 49 -> row(2, 0.96f)
+                    else -> row(0, 0.99f)
+                }
+            }
+        }
+
+        assertEquals(listOf(0 to 48, 36 to 60), windows)
+        assertEquals(60, stitched.size)
+
+        val decoded = BioSpanDecoder.decode(raw, stitched, labels)
+        assertEquals(2, decoded.size)
+        assertEquals("maju 1 meter", decoded[0].spanText)
+        assertEquals(IntentLabel.FORWARD, decoded[0].intent)
+        assertEquals("maju 1 meter", decoded[1].spanText)
+        assertEquals(IntentLabel.FORWARD, decoded[1].intent)
+        assertEquals(
+            RobotAction.Move(MoveDirection.FORWARD, 2250),
+            ActionParameterExtractor.extract(decoded[1].intent, decoded[1].spanText)
+        )
+    }
+
+    @Test
+    fun speechLanguage_resolvesTagsAndDefaultsToIndonesian() {
+        assertEquals(SpeechLanguage.INDONESIAN, AppSettings().speechLanguage)
+        assertEquals(SpeechLanguage.INDONESIAN, SpeechLanguage.fromTag("id-ID"))
+        assertEquals(SpeechLanguage.ENGLISH, SpeechLanguage.fromTag("en-US"))
+        assertEquals(SpeechLanguage.ENGLISH, SpeechLanguage.fromTag("EN-US"))
+        assertEquals(SpeechLanguage.INDONESIAN, SpeechLanguage.fromTag(null))
+        assertEquals(SpeechLanguage.INDONESIAN, SpeechLanguage.fromTag("unknown"))
+    }
+
+    @Test
+    fun spinAndPatrolModes_extractNarrateAndResolveIds() {
+        assertEquals(RobotMode.SPIN, RobotMode.fromId(3))
+        assertEquals(RobotMode.PATROL, RobotMode.fromId(4))
+        assertEquals(RobotMode.MANUAL, RobotMode.fromId(99))
+
+        val spinAction = ActionParameterExtractor.extract(IntentLabel.MODE_SPIN, "mode spin")
+        assertEquals(RobotAction.SetMode(RobotMode.SPIN), spinAction)
+        assertEquals("Mode berputar", ActionParameterExtractor.toNarratedStep(spinAction!!).spokenCue)
+
+        val patrolAction = ActionParameterExtractor.extract(IntentLabel.MODE_PATROL, "mode patroli")
+        assertEquals(RobotAction.SetMode(RobotMode.PATROL), patrolAction)
+        assertEquals("Mode patroli", ActionParameterExtractor.toNarratedStep(patrolAction!!).spokenCue)
+    }
+
+    @Test
+    fun autoDimAndLightActions_stayIsolatedInExtractorAndNarration() {
+        val dimOn = ActionParameterExtractor.extract(IntentLabel.AUTODIM_ON, "nyalakan auto dim")
+        assertEquals(RobotAction.SetAutoDim(true), dimOn)
+        assertEquals("Aktifkan auto dim", ActionParameterExtractor.toNarratedStep(dimOn!!).spokenCue)
+
+        val dimOff = ActionParameterExtractor.extract(IntentLabel.AUTODIM_OFF, "matikan auto dim")
+        assertEquals(RobotAction.SetAutoDim(false), dimOff)
+        assertEquals("Matikan auto dim", ActionParameterExtractor.toNarratedStep(dimOff!!).spokenCue)
+
+        assertEquals(
+            RobotAction.SetLight(true),
+            ActionParameterExtractor.extract(IntentLabel.LIGHT_ON, "nyalakan lampu")
+        )
+        assertEquals(
+            RobotAction.SetLight(false),
+            ActionParameterExtractor.extract(IntentLabel.LIGHT_OFF, "matikan lampu")
         )
     }
 }
