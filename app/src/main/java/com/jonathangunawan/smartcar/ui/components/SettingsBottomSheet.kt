@@ -70,6 +70,7 @@ import com.jonathangunawan.smartcar.domain.model.DatadogPipelineStats
 import com.jonathangunawan.smartcar.domain.model.DatadogSite
 import com.jonathangunawan.smartcar.domain.model.LlmProviderPreset
 import com.jonathangunawan.smartcar.domain.model.LogLevel
+import com.jonathangunawan.smartcar.domain.model.SpeechLanguage
 import com.jonathangunawan.smartcar.ui.theme.AccentInk
 import com.jonathangunawan.smartcar.ui.theme.AccentOnPrimary
 import com.jonathangunawan.smartcar.ui.theme.AccentPrimary
@@ -292,6 +293,24 @@ fun SettingsSheetContent(
         item(key = "voice") {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 SectionHeader("Suara & TTS")
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Bahasa pengenalan suara (STT)",
+                        color = TextSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SpeechLanguage.entries.forEach { lang ->
+                            QuickPresetChip(
+                                label = lang.displayLabel,
+                                selected = draft.speechLanguage == lang,
+                                onClick = { updateAndPersistLive(draft.copy(speechLanguage = lang)) }
+                            )
+                        }
+                    }
+                }
 
                 CompactInputField(
                     label = "Nama bot",

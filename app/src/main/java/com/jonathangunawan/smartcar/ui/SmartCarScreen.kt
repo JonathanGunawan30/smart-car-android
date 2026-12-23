@@ -116,6 +116,10 @@ fun SmartCarRoute(
         onLampToggle = { on ->
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             viewModel.onToggleLamp(on)
+        },
+        onAutoDimToggle = { on ->
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            viewModel.onToggleAutoDim(on)
         }
     )
 }
@@ -147,7 +151,8 @@ fun SmartCarScreen(
     onSpeedChange: (Float) -> Unit = {},
     onSpeedChangeFinished: () -> Unit = {},
     onSelectSpeedPreset: (Int) -> Unit = {},
-    onLampToggle: (Boolean) -> Unit = {}
+    onLampToggle: (Boolean) -> Unit = {},
+    onAutoDimToggle: (Boolean) -> Unit = {}
 ) {
     val configuration = LocalConfiguration.current
     val density = LocalDensity.current
@@ -193,6 +198,7 @@ fun SmartCarScreen(
                     telemetry = uiState.telemetry,
                     onSelectMode = onSelectRobotMode,
                     onToggleLamp = onLampToggle,
+                    onToggleAutoDim = onAutoDimToggle,
                     compact = true
                 )
 
@@ -284,7 +290,8 @@ fun SmartCarScreen(
             CockpitHudSection(
                 telemetry = uiState.telemetry,
                 onSelectMode = onSelectRobotMode,
-                onToggleLamp = onLampToggle
+                onToggleLamp = onLampToggle,
+                onToggleAutoDim = onAutoDimToggle
             )
 
             DriveControlDeck(

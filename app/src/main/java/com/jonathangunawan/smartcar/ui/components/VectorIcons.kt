@@ -327,3 +327,33 @@ fun SignalAntennaIcon(
         }
     }
 }
+
+@Composable
+fun AutoDimIcon(isActive: Boolean, color: Color, size: Dp = 16.dp) {
+    Canvas(modifier = Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val stroke = DefaultIconStroke.toPx()
+        val cx = w * 0.50f
+        val cy = h * 0.50f
+        val coreR = w * 0.16f
+
+        drawCircle(
+            color = color,
+            radius = coreR,
+            center = Offset(cx, cy),
+            style = Stroke(width = stroke, cap = StrokeCap.Round)
+        )
+
+        val rayColor = color.copy(alpha = if (isActive) 1f else 0.38f)
+        val innerR = w * 0.28f
+        val outerR = w * 0.44f
+        val angles = floatArrayOf(-90f, -30f, 30f, 90f, 150f, 210f)
+        for (deg in angles) {
+            val rad = deg * (PI / 180.0)
+            val s = Offset((cx + innerR * cos(rad)).toFloat(), (cy + innerR * sin(rad)).toFloat())
+            val e = Offset((cx + outerR * cos(rad)).toFloat(), (cy + outerR * sin(rad)).toFloat())
+            drawLine(color = rayColor, start = s, end = e, strokeWidth = stroke, cap = StrokeCap.Round)
+        }
+    }
+}

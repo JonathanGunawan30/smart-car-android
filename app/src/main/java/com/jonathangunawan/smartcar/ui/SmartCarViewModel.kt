@@ -378,6 +378,7 @@ class SmartCarViewModel(
                     "transport" to transportMode.shortLabel,
                     "distance_cm" to stableDistanceCm,
                     "lamp_on" to dto.lampOn,
+                    "auto_dim_on" to dto.autoDimOn,
                     "speed_pwm" to dto.speed,
                     "mode" to dto.mode.label,
                     "rssi_dbm" to signal.primaryDbm,
@@ -420,6 +421,7 @@ class SmartCarViewModel(
                 distanceCm = stableDistanceCm,
                 robotMode = dto.mode,
                 lampOn = dto.lampOn,
+                autoDimOn = dto.autoDimOn,
                 speed = dto.speed,
                 wemosIp = dto.ip,
                 wifiMode = dto.wifiMode,
@@ -691,24 +693,26 @@ class SmartCarViewModel(
             return
         }
         voiceFeedbackManager.stop()
+        val speechLang = _uiState.value.settings.speechLanguage
         val voiceTraceId = UUID.randomUUID().toString()
         pendingVoiceTraceId = voiceTraceId
         datadogLogPipeline?.trace(
             category = "VOICE_AI",
-            message = "Mikrofon mulai mendengarkan (mode=${_uiState.value.aiMode.name}) trace=${voiceTraceId.take(8)}",
+            message = "Mikrofon mulai mendengarkan (mode=${_uiState.value.aiMode.name}, lang=${speechLang.localeTag}) trace=${voiceTraceId.take(8)}",
             attributes = mapOf(
                 "trace_id" to voiceTraceId,
-                "ai_mode" to _uiState.value.aiMode.name
+                "ai_mode" to _uiState.value.aiMode.name,
+                "speech_lang" to speechLang.localeTag
             )
         )
-        voiceRecognizer.startListening()
+        voiceRecognizer.startListening(speechLang.localeTag)
     }
 
     fun onAudioPermissionResult(granted: Boolean) {
         _uiState.update { it.copy(requestAudioPermission = false) }
         if (granted) {
             voiceFeedbackManager.stop()
-            voiceRecognizer.startListening()
+            voiceRecognizer.startListening(_uiState.value.settings.speechLanguage.localeTag)
         } else {
             _uiState.update {
                 it.copy(lastResponse = "Izin mikrofon ditolak. Anda tetap bisa mengetik perintah.")
@@ -732,12 +736,12 @@ class SmartCarViewModel(
         val net = networkSignalMonitor.snapshot.value
         datadogLogPipeline?.debug(
             category = "VOICE_AI",
-            message = "Perintah diterima: \"${trimmed.take(60)}\" (mode=${snapshot.aiMode.name}, inet=${net.isInternetAvailable}) trace=${traceId.take(8)}",
+            message = "Perintah diterima: \"${trimmed.take(120)}\" (mode=${snapshot.aiMode.name}, inet=${net.isInternetAvailable}) trace=${traceId.take(8)}",
             attributes = mapOf(
                 "trace_id" to traceId,
                 "ai_mode" to snapshot.aiMode.name,
                 "internet" to net.isInternetAvailable,
-                "input" to trimmed.take(120),
+                "input" to trimmed.take(300),
                 "input_length" to trimmed.length,
                 "wemos_url" to effectiveWemosUrl(),
                 "wemos_connected" to snapshot.telemetry.isConnected
@@ -917,6 +921,14 @@ class SmartCarViewModel(
                 _uiState.update {
                     it.copy(
                         activeDriveLabel = stepLabel,
+                        telemetry = when (val act = step.action) {
+                            is RobotAction.SetLight -> it.telemetry.copy(lampOn = act.on, autoDimOn = false)
+                            is RobotAction.SetAutoDim -> it.telemetry.copy(
+                                autoDimOn = act.on,
+                                lampOn = if (act.on) false else it.telemetry.lampOn
+                            )
+                            else -> it.telemetry
+                        },
                         lastResponse = if (step.spokenCue.isNotBlank()) {
                             "Langkah ${index + 1}/$total: ${step.spokenCue}"
                         } else {
@@ -1152,7 +1164,7 @@ class SmartCarViewModel(
 
     fun onToggleLamp(on: Boolean) {
         val traceId = UUID.randomUUID().toString()
-        _uiState.update { it.copy(telemetry = it.telemetry.copy(lampOn = on)) }
+        _uiState.update { it.copy(telemetry = it.telemetry.copy(lampOn = on, autoDimOn = false)) }
         viewModelScope.launch {
             val url = effectiveWemosUrl()
             val res = smartCarRepository.setLight(url, on, traceId = traceId)
@@ -1161,6 +1173,31 @@ class SmartCarViewModel(
                     dedupKey = "manual_lamp",
                     title = "Kontrol Lampu Gagal",
                     detail = "Status: ${if (on) "Nyala" else "Mati"} · Target: $url · Error: ${res.exceptionOrNull()?.message ?: "Wemos tidak terjangkau"}",
+                    traceId = traceId,
+                    extraAttributes = mapOf("on" to on, "target_url" to url)
+                )
+            }
+        }
+    }
+
+    fun onToggleAutoDim(on: Boolean) {
+        val traceId = UUID.randomUUID().toString()
+        _uiState.update {
+            it.copy(
+                telemetry = it.telemetry.copy(
+                    autoDimOn = on,
+                    lampOn = if (on) false else it.telemetry.lampOn
+                )
+            )
+        }
+        viewModelScope.launch {
+            val url = effectiveWemosUrl()
+            val res = smartCarRepository.setAutoDim(url, on, traceId = traceId)
+            if (res.isFailure) {
+                reportOperationalError(
+                    dedupKey = "manual_autodim",
+                    title = "Kontrol Auto Dim Gagal",
+                    detail = "Status: ${if (on) "Aktif" else "Mati"} · Target: $url · Error: ${res.exceptionOrNull()?.message ?: "Wemos tidak terjangkau"}",
                     traceId = traceId,
                     extraAttributes = mapOf("on" to on, "target_url" to url)
                 )

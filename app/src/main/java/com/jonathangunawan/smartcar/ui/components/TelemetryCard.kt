@@ -54,6 +54,7 @@ fun CockpitHudSection(
     telemetry: TelemetryState,
     onSelectMode: (RobotMode) -> Unit,
     onToggleLamp: (Boolean) -> Unit,
+    onToggleAutoDim: (Boolean) -> Unit = {},
     compact: Boolean = false
 ) {
     val hasValidDistance = telemetry.isConnected && telemetry.distanceCm > 0
@@ -216,13 +217,24 @@ fun CockpitHudSection(
                     }
                 }
 
-                // Tile Link / Diagnostics
+                // Tile Auto Dim (kedip otomatis saat jarak <= 35 cm, mutually exclusive dengan Lampu)
+                val autoDimBlinkingNow = telemetry.autoDimOn &&
+                    telemetry.isConnected &&
+                    telemetry.distanceCm in 1..35
                 Surface(
-                    color = SurfaceCard,
+                    onClick = { onToggleAutoDim(!telemetry.autoDimOn) },
+                    color = if (telemetry.autoDimOn) SurfaceActive else SurfaceCard,
                     shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, HairlineBorder),
+                    border = BorderStroke(
+                        1.dp,
+                        when {
+                            autoDimBlinkingNow -> StatusWarning.copy(alpha = 0.65f)
+                            telemetry.autoDimOn -> HairlineStrong
+                            else -> HairlineBorder
+                        }
+                    ),
                     modifier = Modifier
-                        .weight(1.1f)
+                        .weight(1f)
                         .fillMaxHeight()
                 ) {
                     Column(
@@ -235,49 +247,38 @@ fun CockpitHudSection(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = if (telemetry.isConnected) telemetry.signal.transportLabel else "Link",
+                                text = "Auto Dim",
                                 style = TelemetryLabelStyle,
-                                color = TextMuted,
+                                color = if (telemetry.autoDimOn) TextSecondary else TextMuted,
                                 fontSize = 11.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            if (telemetry.freeHeapBytes != null) {
-                                Text(
-                                    text = "${telemetry.freeHeapBytes / 1024} KB",
-                                    style = TelemetryValueStyle,
-                                    color = StatusConnected,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            }
-                        }
-
-                        val linkReadout = when {
-                            !telemetry.isConnected && !telemetry.lastError.isNullOrBlank() ->
-                                telemetry.lastError
-                            telemetry.signal.wemosRssiDbm != null ->
-                                "Car ${telemetry.signal.wemosRssiDbm} dBm"
-                            telemetry.signal.androidRssiDbm != null ->
-                                "HP ${telemetry.signal.androidRssiDbm} dBm"
-                            telemetry.isConnected ->
-                                telemetry.signal.quality.label
-                            else -> "Terputus"
+                            AutoDimIcon(
+                                isActive = telemetry.autoDimOn,
+                                color = when {
+                                    autoDimBlinkingNow -> StatusWarning
+                                    telemetry.autoDimOn -> AccentInk
+                                    else -> TextMuted
+                                },
+                                size = 16.dp
+                            )
                         }
                         Text(
-                            text = linkReadout,
-                            style = TelemetryValueStyle,
-                            color = if (!telemetry.isConnected && !telemetry.lastError.isNullOrBlank()) {
-                                StatusWarning
-                            } else if (telemetry.isConnected) {
-                                TextPrimary
-                            } else {
-                                TextMuted
+                            text = when {
+                                autoDimBlinkingNow -> "Kedip"
+                                telemetry.autoDimOn -> "Aktif"
+                                else -> "Mati"
                             },
-                            fontSize = 12.sp,
+                            style = TelemetryValueStyle,
+                            color = when {
+                                autoDimBlinkingNow -> StatusWarning
+                                telemetry.autoDimOn -> AccentInk
+                                else -> TextPrimary
+                            },
+                            fontSize = 15.sp,
                             fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            maxLines = 1
                         )
                     }
                 }

@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -26,21 +27,47 @@ import com.jonathangunawan.smartcar.ui.theme.SurfaceCard
 import com.jonathangunawan.smartcar.ui.theme.TextMuted
 import com.jonathangunawan.smartcar.ui.theme.TextPrimary
 
+private val TopRowModes = listOf(RobotMode.MANUAL, RobotMode.AVOID, RobotMode.FOLLOW)
+private val BottomRowModes = listOf(RobotMode.SPIN, RobotMode.PATROL)
+
 @Composable
 fun ModeSelector(
     selectedMode: RobotMode,
     onSelectMode: (RobotMode) -> Unit
 ) {
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(SurfaceCard)
             .border(1.dp, HairlineBorder, RoundedCornerShape(12.dp))
             .padding(4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        ModeSelectorRow(
+            modes = TopRowModes,
+            selectedMode = selectedMode,
+            onSelectMode = onSelectMode
+        )
+        ModeSelectorRow(
+            modes = BottomRowModes,
+            selectedMode = selectedMode,
+            onSelectMode = onSelectMode
+        )
+    }
+}
+
+@Composable
+private fun ModeSelectorRow(
+    modes: List<RobotMode>,
+    selectedMode: RobotMode,
+    onSelectMode: (RobotMode) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        RobotMode.entries.forEach { mode ->
+        modes.forEach { mode ->
             val selected = mode == selectedMode
             Surface(
                 onClick = { onSelectMode(mode) },
@@ -52,12 +79,13 @@ fun ModeSelector(
                 Text(
                     text = mode.label,
                     color = if (selected) TextPrimary else TextMuted,
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
+                    maxLines = 1,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 8.dp)
+                        .padding(vertical = 6.dp)
                 )
             }
         }
